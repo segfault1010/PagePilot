@@ -11,10 +11,16 @@ import type {
   ScreenshotMimeType,
   VisualAnalysisReview,
   VisualDiffResult,
+  PagePerformanceResult,
+  PerformanceStrategy,
+  PageAccessibilityResult,
+  AccessibilityStrategy,
 } from "@pagepilot/contracts";
 import type {
+  AccessibilityAuditProvider,
   AnalysisOutcome,
   BrowserCaptureProvider,
+  PerformanceAuditProvider,
   VisionAuditProvider,
   VisualDiffEngine,
 } from "@pagepilot/audit-engine";
@@ -257,6 +263,42 @@ export interface WorkflowVisualDiffStore {
 }
 
 /**
+ * Performance metrics storage and persistence interface for durable measurement step.
+ */
+export interface WorkflowPerformanceStore {
+  getPerformanceMetrics(auditRunId: string): Promise<PagePerformanceResult[]>;
+  persistPerformanceMetrics(
+    result: Omit<PagePerformanceResult, "id" | "createdAt" | "updatedAt">
+  ): Promise<PagePerformanceResult>;
+  recordPerformanceFailure?(params: {
+    auditRunId: string;
+    strategy: PerformanceStrategy;
+    errorMessage: string;
+    organizationId?: string;
+    projectId?: string;
+    monitoredPageId?: string;
+  }): Promise<void>;
+}
+
+/**
+ * Accessibility evaluation storage and persistence interface for durable a11y step.
+ */
+export interface WorkflowAccessibilityStore {
+  getAccessibilityResults(auditRunId: string): Promise<PageAccessibilityResult[]>;
+  persistAccessibilityResult(
+    result: Omit<PageAccessibilityResult, "id" | "createdAt" | "updatedAt">
+  ): Promise<PageAccessibilityResult>;
+  recordAccessibilityFailure?(params: {
+    auditRunId: string;
+    strategy: AccessibilityStrategy;
+    errorMessage: string;
+    organizationId?: string;
+    projectId?: string;
+    monitoredPageId?: string;
+  }): Promise<void>;
+}
+
+/**
  * Dependencies injected into the durable audit workflow factory.
  */
 export interface WorkflowDeps {
@@ -264,9 +306,13 @@ export interface WorkflowDeps {
   screenshotStore?: WorkflowScreenshotStore;
   visualAnalysisStore?: WorkflowVisualAnalysisStore;
   visualDiffStore?: WorkflowVisualDiffStore;
+  performanceStore?: WorkflowPerformanceStore;
+  accessibilityStore?: WorkflowAccessibilityStore;
   visualDiffEngine?: VisualDiffEngine;
   browserCapture?: BrowserCaptureProvider;
   visionAuditor?: VisionAuditProvider;
+  performanceProvider?: PerformanceAuditProvider;
+  accessibilityProvider?: AccessibilityAuditProvider;
   analyzeUrl?: (url: string) => Promise<AnalysisOutcome>;
   client?: Inngest;
 }

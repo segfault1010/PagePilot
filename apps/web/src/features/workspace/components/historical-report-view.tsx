@@ -12,6 +12,8 @@ import { ReportView } from "../../analysis/components/report-view";
 import { ScreenshotPreviewCard } from "../../audits/components/screenshot-preview-card";
 import { VisualReviewCard } from "../../audits/components/visual-review-card";
 import { VisualRegressionCard } from "../../audits/components/visual-regression-card";
+import { PerformanceMetricsCard } from "../../audits/components/performance-metrics-card";
+import { AccessibilityEvidenceCard } from "../../audits/components/accessibility-evidence-card";
 import {
   CreateWorkItemModal,
   type PrefillSourceData,
@@ -260,6 +262,16 @@ export function HistoricalReportView({
                 auditRunId={auditRun.id}
               />
               <VisualRegressionCard
+                projectId={auditRun.projectId}
+                pageId={auditRun.monitoredPageId}
+                auditRunId={auditRun.id}
+              />
+              <PerformanceMetricsCard
+                projectId={auditRun.projectId}
+                pageId={auditRun.monitoredPageId}
+                auditRunId={auditRun.id}
+              />
+              <AccessibilityEvidenceCard
                 projectId={auditRun.projectId}
                 pageId={auditRun.monitoredPageId}
                 auditRunId={auditRun.id}

@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "test": "vitest run --pool=forks --no-file-parallelism",
+    "test": "vitest run --pool=threads",
     "typecheck": "tsc -b"
   },
   "dependencies": {

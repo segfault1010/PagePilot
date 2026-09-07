@@ -1,8 +1,6 @@
-import { chromium } from "playwright";
-import type { Browser, BrowserContext, Page } from "playwright";
+import type { Browser, BrowserContext } from "playwright";
 import {
   DESKTOP_VIEWPORT,
-  MOBILE_VIEWPORT,
   MAX_CAPTURE_HEIGHT,
   MAX_SCREENSHOT_BYTES,
 } from "@pagepilot/contracts";
@@ -17,16 +15,14 @@ import type {
   CaptureScreenshotResult,
   CapturedViewport,
 } from "./browser-types.js";
+import { validateTargetUrl } from "./browser-security.js";
 import {
-  createBrowserSsrfGuard,
-  validateTargetUrl,
-} from "./browser-security.js";
+  launchHardenedBrowser,
+  createSandboxedPage,
+} from "./browser-launcher.js";
 import { computeHashesFromLuminanceGrid } from "../visual-diff/perceptual-hasher.js";
 
-const DEFAULT_TIMEOUT_MS = 15_000;
-
-const MOBILE_USER_AGENT =
-  "Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1";
+const DEFAULT_TIMEOUT_MS = 30_000;
 
 export class PlaywrightBrowserCaptureProvider implements BrowserCaptureProvider {
   async capture(
@@ -55,55 +51,10 @@ export class PlaywrightBrowserCaptureProvider implements BrowserCaptureProvider 
     let context: BrowserContext | null = null;
 
     try {
-      // 2. Launch hardened headless Chromium (with graceful installed Chrome/Edge fallback)
-      const launchArgs = [
-        "--no-sandbox",
-        "--disable-setuid-sandbox",
-        "--disable-dev-shm-usage",
-        "--disable-background-networking",
-        "--disable-gpu",
-        "--disable-features=IsolateOrigins,site-per-process",
-      ];
-
-      const requestedChannel =
-        options.channel ?? process.env.PLAYWRIGHT_CHROMIUM_CHANNEL;
-
-      if (requestedChannel) {
-        browser = await chromium.launch({
-          headless: true,
-          channel: requestedChannel,
-          args: launchArgs,
-        });
-      } else {
-        try {
-          browser = await chromium.launch({
-            headless: true,
-            args: launchArgs,
-          });
-        } catch (launchErr: any) {
-          const errMsg = launchErr?.message || "";
-          if (
-            errMsg.includes("Executable doesn't exist") ||
-            errMsg.includes("playwright install")
-          ) {
-            try {
-              browser = await chromium.launch({
-                headless: true,
-                channel: "chrome",
-                args: launchArgs,
-              });
-            } catch {
-              browser = await chromium.launch({
-                headless: true,
-                channel: "msedge",
-                args: launchArgs,
-              });
-            }
-          } else {
-            throw launchErr;
-          }
-        }
-      }
+      // 2. Launch hardened headless Chromium (reusable helper)
+      browser = await launchHardenedBrowser({
+        channel: options.channel,
+      });
 
       // 3. Create disposable browser context
       context = await browser.newContext({
@@ -116,36 +67,16 @@ export class PlaywrightBrowserCaptureProvider implements BrowserCaptureProvider 
 
       // 4. Capture each requested viewport in isolation
       for (const deviceType of requestedViewports) {
-        const page = await context.newPage();
+        const page = await createSandboxedPage(context, {
+          deviceType,
+          dnsResolver: options.dnsResolver,
+        });
 
         try {
-          // Auto-dismiss unexpected popups and dialogs
-          page.on("popup", (popup: Page) => {
-            popup.close().catch(() => {});
-          });
-          page.on("dialog", (dialog) => {
-            dialog.dismiss().catch(() => {});
-          });
-
-          // Attach strict SSRF request interceptor
-          const ssrfGuard = createBrowserSsrfGuard({
-            dnsResolver: options.dnsResolver,
-          });
-          await page.route("**/*", ssrfGuard);
-
           const viewport =
-            deviceType === "desktop" ? DESKTOP_VIEWPORT : MOBILE_VIEWPORT;
-
-          await page.setViewportSize({
-            width: viewport.width,
-            height: viewport.height,
-          });
-
-          if (deviceType === "mobile") {
-            await page.setExtraHTTPHeaders({
-              "User-Agent": MOBILE_USER_AGENT,
-            });
-          }
+            deviceType === "desktop"
+              ? DESKTOP_VIEWPORT
+              : { width: 375, height: 812 };
 
           // Navigate safely
           await page.goto(targetUrl, {

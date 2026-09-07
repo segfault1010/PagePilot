@@ -3,7 +3,10 @@ import {
   AUDIT_ENGINE_CHECK_VERSION,
   AUDIT_ENGINE_PROMPT_VERSION,
   AUDIT_ENGINE_SCORING_VERSION,
+  PLAN_LIMITS,
+  type PlanTier,
   REPORT_SCHEMA_VERSION,
+  resolveBillingMode,
 } from "@pagepilot/contracts";
 import type {
   AuditHistoryItem,
@@ -18,6 +21,7 @@ import {
   createServerSupabaseClient,
   getServerAuthConfig,
 } from "../auth/supabase-server.js";
+import { PlanQuotaExceededError } from "../projects/projects-store.js";
 
 export interface PersistedAuditReport {
   auditRun: AuditRun;
@@ -255,7 +259,122 @@ export class SupabaseAuditPersistenceStore implements AuditPersistenceStore {
       }
     }
 
-    // 2. Attempt INSERT
+    // 2. Resolve billing plan monthly quota
+    const billingMode = resolveBillingMode();
+    let monthlyQuota = 999999;
+    if (billingMode === "enforced") {
+      const { data: subRow } = await this.client
+        .from("subscriptions")
+        .select("plan_id")
+        .eq("organization_id", orgId)
+        .maybeSingle();
+
+      const planId = (subRow?.plan_id as PlanTier) || "free";
+      monthlyQuota =
+        PLAN_LIMITS[planId]?.monthlyAuditRunsQuota ??
+        PLAN_LIMITS.free.monthlyAuditRunsQuota;
+    }
+
+    // 3. Call atomic RPC to reserve quota and create run in single transaction
+    const { data: rpcData, error: rpcError } = await this.client.rpc(
+      "create_audit_run_atomic",
+      {
+        p_org_id: orgId,
+        p_project_id: projectId,
+        p_page_id: pageId,
+        p_user_id: userId,
+        p_target_url: targetUrl,
+        p_idempotency_key: idempotencyKey || null,
+        p_monthly_quota: monthlyQuota,
+        p_model_version: modelVersion,
+        p_check_version: AUDIT_ENGINE_CHECK_VERSION,
+        p_prompt_version: AUDIT_ENGINE_PROMPT_VERSION,
+        p_scoring_version: AUDIT_ENGINE_SCORING_VERSION,
+      },
+    );
+
+    if (rpcError) {
+      if (
+        rpcError.code === "P0402" ||
+        rpcError.message?.includes("PLAN_AUDIT_QUOTA_EXCEEDED")
+      ) {
+        throw new PlanQuotaExceededError(
+          "Monthly audit run quota exceeded for this plan.",
+          "PLAN_AUDIT_QUOTA_EXCEEDED",
+        );
+      }
+      if (
+        rpcError.code === "P0402" ||
+        rpcError.message?.includes("SUBSCRIPTION_PAST_DUE")
+      ) {
+        throw new PlanQuotaExceededError(
+          "Subscription is past due and grace period has expired.",
+          "SUBSCRIPTION_PAST_DUE",
+        );
+      }
+
+      // If RPC is missing in mock test environment, fallback
+      if (
+        rpcError.message?.includes("function public.create_audit_run_atomic") ||
+        rpcError.code === "PGRST202"
+      ) {
+        return this.createAuditRunFallback(
+          orgId,
+          projectId,
+          pageId,
+          userId,
+          targetUrl,
+          idempotencyKey,
+          monthlyQuota,
+          now,
+          modelVersion,
+        );
+      }
+
+      throw rpcError;
+    }
+
+    return {
+      run: mapAuditRunRow(rpcData.run),
+      isExisting: Boolean(rpcData.is_existing),
+    };
+  }
+
+  private async createAuditRunFallback(
+    orgId: string,
+    projectId: string,
+    pageId: string,
+    userId: string,
+    targetUrl: string,
+    idempotencyKey: string | undefined,
+    monthlyQuota: number,
+    now: string,
+    modelVersion: string,
+  ): Promise<{ run: AuditRun; isExisting: boolean }> {
+    if (idempotencyKey) {
+      const existing = await this.findRunByIdempotencyKey(
+        orgId,
+        pageId,
+        idempotencyKey,
+      );
+      if (existing) {
+        return { run: existing, isExisting: true };
+      }
+    }
+
+    if (monthlyQuota < 999999) {
+      const { count } = await this.client
+        .from("audit_runs")
+        .select("*", { count: "exact", head: true })
+        .eq("organization_id", orgId);
+      if ((count ?? 0) >= monthlyQuota) {
+        throw new PlanQuotaExceededError(
+          "Monthly audit run quota exceeded for this plan.",
+          "PLAN_AUDIT_QUOTA_EXCEEDED",
+        );
+      }
+    }
+
     const { data, error } = await this.client
       .from("audit_runs")
       .insert({
@@ -281,7 +400,6 @@ export class SupabaseAuditPersistenceStore implements AuditPersistenceStore {
       .single();
 
     if (error) {
-      // Handle race condition: Postgres unique violation 23505 on (monitored_page_id, idempotency_key)
       if (error.code === "23505" && idempotencyKey) {
         const existing = await this.findRunByIdempotencyKey(
           orgId,
@@ -295,7 +413,6 @@ export class SupabaseAuditPersistenceStore implements AuditPersistenceStore {
       throw error;
     }
 
-    // 3. Update monitored_pages latest_audit_run_id
     await this.client
       .from("monitored_pages")
       .update({

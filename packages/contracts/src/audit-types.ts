@@ -155,6 +155,7 @@ export const API_ERROR_CODES = {
   unauthenticated: "UNAUTHENTICATED",
   forbidden: "FORBIDDEN",
   conflict: "CONFLICT",
+  paymentRequired: "PAYMENT_REQUIRED",
   internalError: "INTERNAL_ERROR",
 } as const;
 

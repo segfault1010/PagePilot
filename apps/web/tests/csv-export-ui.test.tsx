@@ -68,6 +68,24 @@ vi.mock("../src/features/audits/api.js", () => {
       },
     })),
     getVisualDiff: vi.fn(),
+    fetchAuditPerformance: vi.fn(async () => ({
+      auditRunId: "00000000-0000-0000-0000-000000000000",
+      monitoredPageId: "00000000-0000-0000-0000-000000000000",
+      targetUrl: "https://example.com",
+      mobile: null,
+      desktop: null,
+      provenance: "MEASURED PERFORMANCE EVIDENCE",
+    })),
+    getAuditPerformance: vi.fn(),
+    fetchAuditAccessibility: vi.fn(async () => ({
+      auditRunId: "00000000-0000-0000-0000-000000000000",
+      monitoredPageId: "00000000-0000-0000-0000-000000000000",
+      targetUrl: "https://example.com",
+      mobile: null,
+      desktop: null,
+      provenance: "AUTOMATED ACCESSIBILITY EVIDENCE",
+    })),
+    getAuditAccessibility: vi.fn(),
     AuditApiClientError,
   };
 });

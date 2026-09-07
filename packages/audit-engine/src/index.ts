@@ -141,3 +141,9 @@ export type {
 // Visual Regression & Perceptual Change Detection (Task 6.3)
 export * from "./visual-diff/index.js";
 
+// Performance & Core Web Vitals (Task 6.4)
+export * from "./performance/index.js";
+
+// Automated axe-core Accessibility Evaluation (Task 6.5)
+export * from "./accessibility/index.js";
+

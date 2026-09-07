@@ -8,6 +8,11 @@ import type {
   UpdateProjectInput,
 } from "@pagepilot/contracts";
 import {
+  PLAN_LIMITS,
+  type PlanTier,
+  resolveBillingMode,
+} from "@pagepilot/contracts";
+import {
   createServerSupabaseClient,
   getServerAuthConfig,
 } from "../auth/supabase-server.js";
@@ -16,6 +21,15 @@ export class DuplicateResourceError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "DuplicateResourceError";
+  }
+}
+
+export class PlanQuotaExceededError extends Error {
+  public code: string;
+  constructor(message: string, code: string = "PLAN_PAGE_LIMIT_EXCEEDED") {
+    super(message);
+    this.name = "PlanQuotaExceededError";
+    this.code = code;
   }
 }
 
@@ -281,6 +295,96 @@ export class SupabaseProjectsStore implements ProjectsStore {
       throw new DuplicateResourceError(
         "This URL is already monitored in this project.",
       );
+    }
+
+    // Check billing plan limit
+    const billingMode = resolveBillingMode();
+    let pageLimit = 999999;
+
+    if (billingMode === "enforced") {
+      const { data: subRow } = await db
+        .from("subscriptions")
+        .select("plan_id")
+        .eq("organization_id", orgId)
+        .maybeSingle();
+
+      const planId = (subRow?.plan_id as PlanTier) || "free";
+      pageLimit = PLAN_LIMITS[planId]?.maxMonitoredPages ?? PLAN_LIMITS.free.maxMonitoredPages;
+    }
+
+    // Call atomic RPC
+    const { data: rpcData, error: rpcError } = await db.rpc("create_monitored_page_atomic", {
+      p_org_id: orgId,
+      p_project_id: projectId,
+      p_canonical_url: data.canonicalUrl,
+      p_name: null,
+      p_cadence: data.cadence ?? "weekly",
+      p_tags: data.tags ?? [],
+      p_page_limit: pageLimit,
+    });
+
+    if (rpcError) {
+      if (
+        rpcError.code === "P0402" ||
+        rpcError.message?.includes("PLAN_PAGE_LIMIT_EXCEEDED")
+      ) {
+        throw new PlanQuotaExceededError(
+          "You have reached the maximum monitored page limit for your plan.",
+          "PLAN_PAGE_LIMIT_EXCEEDED",
+        );
+      }
+      if (
+        rpcError.code === "23505" ||
+        rpcError.message?.includes("uq_monitored_pages_project_url") ||
+        rpcError.message?.includes("duplicate key")
+      ) {
+        throw new DuplicateResourceError(
+          "This URL is already monitored in this project.",
+        );
+      }
+
+      // If RPC is missing in mock test environment, fallback
+      if (
+        rpcError.message?.includes("function public.create_monitored_page_atomic") ||
+        rpcError.code === "PGRST202"
+      ) {
+        return this.createMonitoredPageFallback(
+          db,
+          orgId,
+          projectId,
+          userId,
+          data,
+          pageLimit,
+        );
+      }
+
+      throw new Error(`Failed to create monitored page: ${rpcError.message}`);
+    }
+
+    return rowToMonitoredPage(rpcData);
+  }
+
+  private async createMonitoredPageFallback(
+    db: SupabaseClient,
+    orgId: string,
+    projectId: string,
+    userId: string,
+    data: CreateMonitoredPageInput,
+    pageLimit: number,
+  ): Promise<MonitoredPage> {
+    if (pageLimit < 999999) {
+      const { count, error: countErr } = await db
+        .from("monitored_pages")
+        .select("*", { count: "exact", head: true })
+        .eq("organization_id", orgId)
+        .neq("status", "archived");
+
+      if (!countErr && (count ?? 0) >= pageLimit) {
+        throw new PlanQuotaExceededError(
+          "You have reached the maximum monitored page limit for your plan.",
+          "PLAN_PAGE_LIMIT_EXCEEDED",
+        );
+      }
     }
 
     const { data: row, error } = await db

@@ -64,14 +64,36 @@ export class AuditService {
     }
 
     // 2. Create or find audit run (atomic idempotency check + race condition conflict handling)
-    const { run, isExisting } = await this.deps.auditStore.createAuditRun(
-      orgId,
-      projectId,
-      pageId,
-      userId,
-      page.canonicalUrl,
-      idempotencyKey,
-    );
+    let run: AuditRun;
+    let isExisting: boolean;
+    try {
+      const runRes = await this.deps.auditStore.createAuditRun(
+        orgId,
+        projectId,
+        pageId,
+        userId,
+        page.canonicalUrl,
+        idempotencyKey,
+      );
+      run = runRes.run;
+      isExisting = runRes.isExisting;
+    } catch (err: any) {
+      if (
+        err.name === "PlanQuotaExceededError" ||
+        err.code === "PLAN_AUDIT_QUOTA_EXCEEDED" ||
+        err.code === "SUBSCRIPTION_PAST_DUE"
+      ) {
+        return {
+          status: 402,
+          error: {
+            code: "PAYMENT_REQUIRED",
+            message: err.message || "Monthly audit run quota exceeded for your plan.",
+            retryable: false,
+          },
+        };
+      }
+      throw err;
+    }
 
     // 3. If an existing run was found for this idempotency key, return existing state without re-running engine
     if (isExisting) {

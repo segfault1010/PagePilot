@@ -39,6 +39,8 @@ import { HistoricalReportView } from "./historical-report-view";
 import { ReportComparisonView } from "./report-comparison-view";
 import { WorkItemsBacklog } from "../../work-items/components/work-items-backlog";
 import { IntegrationsManager } from "../../integrations/components/integrations-manager";
+import { BillingSettingsCard } from "../../billing/components/billing-settings-card";
+import { QuotaLimitModal } from "../../billing/components/quota-limit-modal";
 
 const PAGE_SIZE = 10;
 
@@ -52,7 +54,12 @@ export function WorkspaceShell({ onSwitchToOneOffAudit }: WorkspaceShellProps) {
   const orgName = workspace?.organization.name || "Workspace";
 
   // Navigation tab state
-  const [navSection, setNavSection] = useState<"projects" | "work" | "integrations">("projects");
+  const [navSection, setNavSection] = useState<"projects" | "work" | "integrations" | "billing">("projects");
+  const [quotaModal, setQuotaModal] = useState<{
+    isOpen: boolean;
+    type: "pages" | "audits";
+    message?: string;
+  }>({ isOpen: false, type: "pages" });
 
   // Organization Members
   const [members, setMembers] = useState<OrganizationMember[]>([]);
@@ -290,8 +297,25 @@ export function WorkspaceShell({ onSwitchToOneOffAudit }: WorkspaceShellProps) {
 
   const handleCreatePage = async (data: CreateMonitoredPageInput) => {
     if (!selectedProject) return;
-    const res = await createMonitoredPage(selectedProject.id, data);
-    setPages((prev) => [res.page, ...prev]);
+    try {
+      const res = await createMonitoredPage(selectedProject.id, data);
+      setPages((prev) => [res.page, ...prev]);
+    } catch (err: any) {
+      if (
+        err.status === 402 ||
+        err.code === "PAYMENT_REQUIRED" ||
+        err.message?.includes("limit") ||
+        err.message?.includes("quota")
+      ) {
+        setQuotaModal({
+          isOpen: true,
+          type: "pages",
+          message: err.message,
+        });
+        return;
+      }
+      throw err;
+    }
   };
 
   const handleUpdatePage = async (pageId: string, data: UpdateMonitoredPageInput) => {
@@ -319,22 +343,39 @@ export function WorkspaceShell({ onSwitchToOneOffAudit }: WorkspaceShellProps) {
   // ---------------------------------------------------------------------------
   const handleRunAudit = async (idempotencyKey: string) => {
     if (!selectedProject || !selectedPage) return;
-    const res = await triggerManualAudit(selectedProject.id, selectedPage.id, {
-      idempotencyKey,
-    });
+    try {
+      const res = await triggerManualAudit(selectedProject.id, selectedPage.id, {
+        idempotencyKey,
+      });
 
-    // Refresh page state and history
-    const refreshed = await getMonitoredPage(selectedProject.id, selectedPage.id);
-    setSelectedPage(refreshed.page);
-    setPages((prev) =>
-      prev.map((p) => (p.id === refreshed.page.id ? refreshed.page : p)),
-    );
-    await fetchHistory(selectedProject.id, selectedPage.id, 1);
-    setHistoryPage(1);
+      // Refresh page state and history
+      const refreshed = await getMonitoredPage(selectedProject.id, selectedPage.id);
+      setSelectedPage(refreshed.page);
+      setPages((prev) =>
+        prev.map((p) => (p.id === refreshed.page.id ? refreshed.page : p)),
+      );
+      await fetchHistory(selectedProject.id, selectedPage.id, 1);
+      setHistoryPage(1);
 
-    // If report is returned, user can immediately view it or stay on page
-    if (res.report && res.auditReportId) {
-      // Latest audit succeeded
+      // If report is returned, user can immediately view it or stay on page
+      if (res.report && res.auditReportId) {
+        // Latest audit succeeded
+      }
+    } catch (err: any) {
+      if (
+        err.status === 402 ||
+        err.code === "PAYMENT_REQUIRED" ||
+        err.message?.includes("quota") ||
+        err.message?.includes("limit")
+      ) {
+        setQuotaModal({
+          isOpen: true,
+          type: "audits",
+          message: err.message,
+        });
+        return;
+      }
+      throw err;
     }
   };
 
@@ -435,6 +476,21 @@ export function WorkspaceShell({ onSwitchToOneOffAudit }: WorkspaceShellProps) {
               </button>
               <button
                 type="button"
+                onClick={() => {
+                  setNavSection("billing");
+                  setActiveReport(null);
+                  setActiveComparison(null);
+                }}
+                className={`rounded-md px-3 py-1.5 font-medium transition ${
+                  navSection === "billing"
+                    ? "bg-neutral-900 text-neutral-100"
+                    : "text-neutral-400 hover:text-neutral-200"
+                }`}
+              >
+                Billing & Plans
+              </button>
+              <button
+                type="button"
                 onClick={onSwitchToOneOffAudit}
                 className="rounded-md px-3 py-1.5 font-medium text-neutral-400 transition hover:text-neutral-200"
               >
@@ -482,7 +538,9 @@ export function WorkspaceShell({ onSwitchToOneOffAudit }: WorkspaceShellProps) {
         )}
 
         {/* View Routing */}
-        {navSection === "integrations" ? (
+        {navSection === "billing" ? (
+          <BillingSettingsCard userRole={role} />
+        ) : navSection === "integrations" ? (
           selectedProject || projects.length > 0 ? (
             <IntegrationsManager
               project={selectedProject ?? projects[0]!}
@@ -616,6 +674,14 @@ export function WorkspaceShell({ onSwitchToOneOffAudit }: WorkspaceShellProps) {
           />
         )}
       </main>
+
+      <QuotaLimitModal
+        isOpen={quotaModal.isOpen}
+        type={quotaModal.type}
+        message={quotaModal.message}
+        onClose={() => setQuotaModal({ isOpen: false, type: "pages" })}
+        canManageBilling={role === "owner" || role === "admin"}
+      />
     </div>
   );
 }

@@ -5,12 +5,18 @@ import {
   auditRequestedPayloadSchema,
   buildScreenshotStoragePath,
   SCREENSHOT_STORAGE_BUCKET,
+  PERFORMANCE_PROVENANCE_LABEL,
+  PERFORMANCE_SCHEMA_VERSION,
+  ACCESSIBILITY_PROVENANCE_LABEL,
+  ACCESSIBILITY_SCHEMA_VERSION,
 } from "@pagepilot/contracts";
 import type { AlertCreatedEvent } from "@pagepilot/contracts";
 import {
   analyzeTarget,
   computeAuditDiff,
   createGeminiVisionAuditor,
+  GooglePageSpeedProvider,
+  PlaywrightAxeProvider,
   PlaywrightBrowserCaptureProvider,
   VisualDiffEngine,
 } from "@pagepilot/audit-engine";
@@ -563,7 +569,178 @@ export function createAuditWorkflow(deps: WorkflowDeps) {
       });
 
       // -----------------------------------------------------------------------
-      // Step 7: Evaluate regressions and dispatch alert notifications
+      // Step 7: Measure Page Performance (Core Web Vitals & Lighthouse - Task 6.4)
+      // -----------------------------------------------------------------------
+      const performanceOutcome = await step.run("measure-page-performance", async () => {
+        if (!analysisResult.ok || !deps.performanceStore) {
+          return {
+            status: "skipped" as const,
+            reason: !analysisResult.ok
+              ? ("audit_failed" as const)
+              : ("no_store" as const),
+          };
+        }
+
+        try {
+          // Idempotency check: skip if both mobile and desktop metrics already exist
+          const existing = await deps.performanceStore.getPerformanceMetrics(claimResult.runId);
+          if (existing && existing.length >= 2) {
+            return {
+              status: "already_completed" as const,
+              count: existing.length,
+            };
+          }
+
+          const provider = deps.performanceProvider ?? new GooglePageSpeedProvider();
+          const targetUrl = analysisResult.report.source.finalUrl || claimResult.targetUrl;
+
+          const dualResult = await provider.auditBoth(targetUrl);
+          const savedResults = [];
+
+          for (const res of [dualResult.mobile, dualResult.desktop]) {
+            const persisted = await deps.performanceStore.persistPerformanceMetrics({
+              organizationId: claimResult.orgId,
+              projectId: claimResult.projectId,
+              monitoredPageId: claimResult.pageId,
+              auditRunId: claimResult.runId,
+              auditReportId:
+                persistResult.status === "completed"
+                  ? persistResult.auditReportId
+                  : null,
+              strategy: res.strategy,
+              status: res.status,
+              performanceScore: res.performanceScore,
+              labMetrics: res.labMetrics,
+              fieldMetrics: res.fieldMetrics,
+              opportunities: res.opportunities,
+              provenance: PERFORMANCE_PROVENANCE_LABEL,
+              provider: "google_pagespeed_insights",
+              schemaVersion: PERFORMANCE_SCHEMA_VERSION,
+              errorMessage: res.errorMessage ?? null,
+            });
+            savedResults.push(persisted);
+          }
+
+          return {
+            status: "completed" as const,
+            count: savedResults.length,
+          };
+        } catch (perfErr: unknown) {
+          // Critical Invariant: Performance failure must NEVER fail or invalidate static audit or alerts
+          const message =
+            perfErr instanceof Error ? perfErr.message : String(perfErr);
+          console.warn(
+            `[workflows/audit-workflow] measure-page-performance isolated failure: ${message}`
+          );
+          if (deps.performanceStore.recordPerformanceFailure) {
+            try {
+              await deps.performanceStore.recordPerformanceFailure({
+                auditRunId: claimResult.runId,
+                strategy: "mobile",
+                errorMessage: message,
+                organizationId: claimResult.orgId,
+                projectId: claimResult.projectId,
+                monitoredPageId: claimResult.pageId,
+              });
+            } catch {
+              // Ignore failure recording error
+            }
+          }
+          return {
+            status: "failed" as const,
+            error: message,
+          };
+        }
+      });
+
+      // -----------------------------------------------------------------------
+      // Step 8: Evaluate Page Accessibility (Automated axe-core - Task 6.5)
+      // -----------------------------------------------------------------------
+      const accessibilityOutcome = await step.run("evaluate-page-accessibility", async () => {
+        if (!analysisResult.ok || !deps.accessibilityStore) {
+          return {
+            status: "skipped" as const,
+            reason: !analysisResult.ok
+              ? ("audit_failed" as const)
+              : ("no_store" as const),
+          };
+        }
+
+        try {
+          // Idempotency check: skip if both mobile and desktop evaluations already exist
+          const existing = await deps.accessibilityStore.getAccessibilityResults(claimResult.runId);
+          if (existing && existing.length >= 2) {
+            return {
+              status: "already_completed" as const,
+              count: existing.length,
+            };
+          }
+
+          const provider = deps.accessibilityProvider ?? new PlaywrightAxeProvider();
+          const targetUrl = analysisResult.report.source.finalUrl || claimResult.targetUrl;
+
+          const dualResult = await provider.evaluateBoth(targetUrl);
+          const savedResults = [];
+
+          for (const res of [dualResult.mobile, dualResult.desktop]) {
+            const persisted = await deps.accessibilityStore.persistAccessibilityResult({
+              organizationId: claimResult.orgId,
+              projectId: claimResult.projectId,
+              monitoredPageId: claimResult.pageId,
+              auditRunId: claimResult.runId,
+              auditReportId:
+                persistResult.status === "completed"
+                  ? persistResult.auditReportId
+                  : null,
+              strategy: res.strategy,
+              status: res.status,
+              violationsCount: res.violationsCount,
+              passesCount: res.passesCount,
+              incompleteCount: res.incompleteCount,
+              impactSummary: res.impactSummary,
+              violations: res.violations,
+              provenance: ACCESSIBILITY_PROVENANCE_LABEL,
+              provider: "axe-core",
+              schemaVersion: ACCESSIBILITY_SCHEMA_VERSION,
+              errorMessage: res.errorMessage ?? null,
+            });
+            savedResults.push(persisted);
+          }
+
+          return {
+            status: "completed" as const,
+            count: savedResults.length,
+          };
+        } catch (a11yErr: unknown) {
+          // Critical Invariant: Accessibility failure must NEVER fail or invalidate static audit or alerts
+          const message =
+            a11yErr instanceof Error ? a11yErr.message : String(a11yErr);
+          console.warn(
+            `[workflows/audit-workflow] evaluate-page-accessibility isolated failure: ${message}`
+          );
+          if (deps.accessibilityStore.recordAccessibilityFailure) {
+            try {
+              await deps.accessibilityStore.recordAccessibilityFailure({
+                auditRunId: claimResult.runId,
+                strategy: "mobile",
+                errorMessage: message,
+                organizationId: claimResult.orgId,
+                projectId: claimResult.projectId,
+                monitoredPageId: claimResult.pageId,
+              });
+            } catch {
+              // Ignore failure recording error
+            }
+          }
+          return {
+            status: "failed" as const,
+            error: message,
+          };
+        }
+      });
+
+      // -----------------------------------------------------------------------
+      // Step 9: Evaluate regressions and dispatch alert notifications
       // -----------------------------------------------------------------------
       const alertOutcome = await step.run("evaluate-and-dispatch-alerts", async () => {
         if (!analysisResult.ok) {
@@ -670,6 +847,12 @@ export function createAuditWorkflow(deps: WorkflowDeps) {
         visualDiffStatus: visualDiffOutcome.status,
         visualDiffCount:
           visualDiffOutcome.status === "completed" ? visualDiffOutcome.count : 0,
+        performanceStatus: performanceOutcome.status,
+        performanceCount:
+          performanceOutcome.status === "completed" ? performanceOutcome.count : 0,
+        accessibilityStatus: accessibilityOutcome.status,
+        accessibilityCount:
+          accessibilityOutcome.status === "completed" ? accessibilityOutcome.count : 0,
         dispatchedAlertsCount: alertOutcome.dispatchedAlertsCount,
       };
     },

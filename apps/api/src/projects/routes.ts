@@ -10,6 +10,7 @@ import {
 import { requireOrgRole } from "../auth/middleware.js";
 import {
   DuplicateResourceError,
+  PlanQuotaExceededError,
   SupabaseProjectsStore,
 } from "./projects-store.js";
 import type { ProjectsStore } from "./projects-store.js";
@@ -30,6 +31,10 @@ import { createVisualAnalysisRouter } from "../visual-analysis/routes.js";
 import type { VisualAnalysisStore } from "../visual-analysis/visual-analysis-store.js";
 import { createVisualDiffRouter } from "../visual-diff/routes.js";
 import type { VisualDiffStore } from "../visual-diff/visual-diff-store.js";
+import { createPerformanceRouter } from "../performance/routes.js";
+import type { PerformanceStore } from "../performance/performance-store.js";
+import { createAccessibilityRouter } from "../accessibility/routes.js";
+import type { AccessibilityStore } from "../accessibility/accessibility-store.js";
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -57,6 +62,8 @@ export interface ProjectRoutesOptions {
   getScreenshotsStore?: (req: Request) => ScreenshotsStore;
   getVisualAnalysisStore?: (req: Request) => VisualAnalysisStore;
   getVisualDiffStore?: (req: Request) => VisualDiffStore;
+  getPerformanceStore?: (req: Request) => PerformanceStore;
+  getAccessibilityStore?: (req: Request) => AccessibilityStore;
   dnsResolver?: DnsResolver;
   analyzeUrl?: (url: string) => Promise<AnalysisOutcome>;
 }
@@ -310,6 +317,10 @@ export function createProjectsRouter(options: ProjectRoutesOptions = {}): Router
       } catch (err: any) {
         if (err instanceof DuplicateResourceError) {
           sendError(res, 409, API_ERROR_CODES.conflict, err.message);
+          return;
+        }
+        if (err instanceof PlanQuotaExceededError) {
+          sendError(res, 402, API_ERROR_CODES.paymentRequired, err.message);
           return;
         }
         console.error("[monitored_pages] create error:", err);
@@ -624,6 +635,30 @@ export function createProjectsRouter(options: ProjectRoutesOptions = {}): Router
     "/:projectId/pages/:pageId/audits/:auditRunId/visual-diff",
     createVisualDiffRouter({
       getStore: options.getVisualDiffStore,
+      getProjectsStore: getStore,
+      getAuditStore: options.getAuditStore,
+    }),
+  );
+
+  // =========================================================================
+  // 11. Performance & Core Web Vitals (Nested under /:projectId/pages/:pageId/audits/:auditRunId/performance)
+  // =========================================================================
+  router.use(
+    "/:projectId/pages/:pageId/audits/:auditRunId/performance",
+    createPerformanceRouter({
+      getStore: options.getPerformanceStore,
+      getProjectsStore: getStore,
+      getAuditStore: options.getAuditStore,
+    }),
+  );
+
+  // =========================================================================
+  // 12. Accessibility Evidence (Nested under /:projectId/pages/:pageId/audits/:auditRunId/accessibility)
+  // =========================================================================
+  router.use(
+    "/:projectId/pages/:pageId/audits/:auditRunId/accessibility",
+    createAccessibilityRouter({
+      getStore: options.getAccessibilityStore,
       getProjectsStore: getStore,
       getAuditStore: options.getAuditStore,
     }),

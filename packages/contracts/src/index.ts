@@ -11,3 +11,7 @@ export * from "./analytics-types.js";
 export * from "./screenshot-types.js";
 export * from "./visual-analysis-types.js";
 export * from "./visual-regression-types.js";
+export * from "./performance-types.js";
+export * from "./accessibility-types.js";
+export * from "./billing-types.js";
+export * from "./feature-flags.js";

@@ -957,6 +957,236 @@ To establish a dedicated, secure multi-tenant database environment for PagePilot
     - Zero server secrets in production web client bundle (`apps/web/dist`).
   - Production build (`tsc -b && vite build`) passes with 0 errors.
 
+## D67 — Lighthouse / PageSpeed Insights Performance Architecture, CruX Field Separation, and Alert Invariance (Milestone 6 — Task 6.4)
+
+- **Problem & Motivation**:
+  - Growth teams and marketers need objective, industry-standard performance benchmarks (Core Web Vitals and Lighthouse metrics) alongside PagePilot's UX heuristics to understand page speed bottlenecks impacting conversion rates.
+  - Running a local Lighthouse process in serverless / containerized environments consumes heavy CPU and memory, duplicates browser infrastructure, and cannot provide real-user experience data (Field Data / CrUX).
+  - **Critical Invariants**:
+    1. **Strict Static Score Invariance**: The Lighthouse Performance Score is a synthetic lab metric and NOT the PagePilot UX score. It is segregated under the provenance label `"MEASURED PERFORMANCE EVIDENCE"`. Static HTML audit scores (`overall_score`, `category_scores`), score snapshots, deterministic findings, and recommendations remain 100% strictly invariant.
+    2. **Field Data vs Synthetic Lab Separation**: Real-user CruX data (LCP, CLS, INP) represents real chrome user interactions over a 28-day window. In synthetic lab tests, INP cannot be measured because headless tests do not perform user interactions. Synthetic lab responsiveness uses Total Blocking Time (TBT) as a surrogate. When CruX data is unavailable for low-traffic pages, INP is explicitly `null`/unavailable (never fabricated as zero).
+    3. **Alert Separation**: In Task 6.4, performance measurements DO NOT trigger outbound alerts (email, Slack, webhook). Alerts remain strictly governed by static UX regressions ($\Delta \le -10$ points, new high-severity findings) and scan failures.
+    4. **Failure Isolation**: Step 7 `measure-page-performance` is isolated in a dedicated `try/catch`. 429 quota exhaustion, 503 service unavailable, timeouts, or DNS failures from external PSI APIs never invalidate or fail the static audit, nor block alert evaluation.
+    5. **Security & SSRF Boundaries**: Target URLs are strictly validated via `validateTargetUrl` rejecting internal IP ranges, loopback, cloud metadata, and mixed DNS prior to making external PageSpeed requests. Provider API keys are server-only (`PAGESPEED_API_KEY` / `GOOGLE_PAGESPEED_API_KEY`) and never leaked to the client.
+    6. **Pluggable Architecture**: `PerformanceAuditProvider` interface allows swapping `GooglePageSpeedProvider` for `MockPerformanceProvider` in deterministic tests or future local collectors without touching orchestration logic.
+- **Architectural Decisions & Implementation**:
+  - **Shared Contract Layer (`packages/contracts/src/performance-types.ts`)**:
+    - Centralized constants: `PERFORMANCE_SCHEMA_VERSION = "1.0.0"`, `PERFORMANCE_PROVENANCE_LABEL = "MEASURED PERFORMANCE EVIDENCE"`, thresholds (`LCP_GOOD_THRESHOLD_MS = 2500`, `LCP_POOR_THRESHOLD_MS = 4000`, `CLS_GOOD_THRESHOLD = 0.1`, `CLS_POOR_THRESHOLD = 0.25`, `INP_GOOD_THRESHOLD_MS = 200`, `INP_POOR_THRESHOLD_MS = 500`, `FCP_GOOD_THRESHOLD_MS = 1800`, `FCP_POOR_THRESHOLD_MS = 3000`, `TBT_GOOD_THRESHOLD_MS = 200`, `TBT_POOR_THRESHOLD_MS = 600`, `TTFB_GOOD_THRESHOLD_MS = 800`, `TTFB_POOR_THRESHOLD_MS = 1800`, `SPEED_INDEX_GOOD_THRESHOLD_MS = 3400`, `SPEED_INDEX_POOR_THRESHOLD_MS = 5800`).
+    - Rating helper: `ratePerformanceMetric(value, good, poor) => "good" | "needs_improvement" | "poor"`.
+    - Zod schemas: `performanceMetricRatingSchema`, `singlePerformanceMetricSchema`, `labPerformanceMetricsSchema` (nullable in result to handle failures cleanly), `fieldPerformanceMetricsSchema`, `performanceOpportunitySchema`, `pagePerformanceResultSchema`, `auditPerformanceResponseSchema`.
+  - **Audit Engine (`packages/audit-engine/src/performance/`)**:
+    - `GooglePageSpeedProvider`:
+      - Dispatches to Google PageSpeed Insights v5 REST API with query parameters `strategy=mobile|desktop`, `category=PERFORMANCE`.
+      - Enforces URL policy and SSRF validation before outbound dispatch.
+      - Uses bounded exponential backoff (up to 2 retries) on transient 429/503 errors.
+      - Enforces 30-second request timeout via AbortController.
+      - Extracts Lighthouse lab metrics (FCP, LCP, TBT, CLS, Speed Index, TTFB, performance score) and CruX field metrics (LCP, CLS, INP, FCP, TTFB).
+      - Extracts top 5 actionable performance opportunities with estimated byte and millisecond savings.
+    - `MockPerformanceProvider`: In-memory deterministic mock for unit and workflow testing.
+  - **Database Migration (`supabase/migrations/20260909120000_page_performance_metrics.sql`)**:
+    - Created `public.page_performance_metrics` with foreign keys to `organizations`, `projects`, `monitored_pages`, `audit_runs`, `audit_reports`.
+    - Columns: `strategy` (`mobile` | `desktop`), `status` (`completed` | `failed` | `unavailable`), `performance_score` (0-100 check), `lab_metrics` JSONB, `field_metrics` JSONB, `opportunities` JSONB, `provenance`, `provider`, `schema_version`, `error_message`, timestamps.
+    - Unique constraint `uq_page_performance_run_strategy` on `(audit_run_id, strategy)`.
+    - `FORCE ROW LEVEL SECURITY` enabled with 4 role-based policies: SELECT for organization members; INSERT/UPDATE for owners, admins, members; DELETE for owners, admins.
+    - Applied live and verified against dedicated Supabase project `qzlffxlmrhqfjeohsnkm`.
+  - **Durable Inngest Workflow (`packages/workflows/src/functions/audit-workflow.ts`)**:
+    - Step 7 `measure-page-performance` inserted into `execute-audit-workflow`, running after Step 6 `detect-visual-regression` and before Step 8 `evaluate-and-dispatch-alerts`.
+    - Evaluates both `mobile` and `desktop` strategies.
+    - Replay idempotency: checks `getPerformanceResultsForRun` and skips re-execution if measurements already exist.
+    - Failure isolation: Wrapped in dedicated `try/catch`. Failures are recorded via `recordPerformanceFailure` without blocking static audit completion or alerts.
+  - **API Architecture (`apps/api/src/performance/`)**:
+    - `SupabasePerformanceStore` implementing `WorkflowPerformanceStore` and API store interfaces.
+    - REST Route: `GET /api/projects/:projectId/pages/:pageId/audits/:auditRunId/performance`.
+    - Strict workspace authentication and tenant boundary verification: returns safe 404 for mismatched or cross-tenant IDs.
+    - Read access permitted for viewer role.
+  - **Web Client UI (`apps/web/src/features/audits/components/performance-metrics-card.tsx`)**:
+    - `<PerformanceMetricsCard />` component embedded into `HistoricalReportView`:
+      - Mobile / Desktop switcher with Mobile default.
+      - `MEASURED PERFORMANCE EVIDENCE` badge.
+      - Lighthouse Performance Score circular gauge.
+      - Core Web Vitals grid (LCP, CLS, INP) clearly badged as Real-User (CrUX) or Synthetic (Lab).
+      - TBT surrogate callout explaining why INP is unavailable in synthetic lab environments.
+      - Diagnostic metrics grid (FCP, TBT, Speed Index, TTFB).
+      - Top performance opportunities list with estimated savings in ms/KB.
+      - Loading, empty, and failed error states with accessible ARIA semantics.
+- **Verification Evidence**:
+  - 897 tests passing across 100 test files (1 skipped).
+  - 12 performance contract tests (`packages/contracts/tests/performance-types.test.ts`).
+  - 9 PageSpeed provider tests (`packages/audit-engine/tests/pagespeed-provider.test.ts`).
+  - 3 durable workflow performance tests (`packages/workflows/tests/audit-workflow-performance.test.ts`).
+  - 6 API authentication, RBAC, and performance tests (`apps/api/tests/performance-api.test.ts`).
+  - 8 Web UI performance metrics card tests (`apps/web/tests/performance-metrics-card.test.tsx`).
+  - 23 migration schema tests (`packages/contracts/tests/migration-schema.test.ts`).
+  - Runtime smoke verification (`apps/api/tests/performance-runtime-smoke.test.ts`):
+    - Live dedicated Supabase migration & RLS enforcement on `public.page_performance_metrics` (INSERT, SELECT, UPDATE, DELETE).
+    - Real Google PageSpeed Insights evaluation of `https://example.com` (mobile + desktop).
+    - Static audit score invariance verification: byte-for-byte serialized report payload identity before and after performance evaluation.
+    - Step 7 failure isolation proof: simulated PSI failure leaves static audit completed and alert evaluation intact.
+    - Zero server secrets in production web client bundle (`apps/web/dist`).
+  - Production build (`tsc -b && vite build`) passes with 0 errors.
+
+## D68 — Strict Lockdown of Server-Measured Performance Evidence (page_performance_metrics Write Policy Revocation)
+
+- **Problem & Context**:
+  - The initial Task 6.4 migration (`20260909120000_page_performance_metrics.sql`) defined `INSERT`, `UPDATE`, and `DELETE` policies granting direct table modification to `is_org_admin_or_owner(organization_id)`.
+  - However, unlike user-managed resources (e.g. `projects`, `monitored_pages`, `work_items`, `page_analytics_snapshots`), `page_performance_metrics` represents objective, machine-measured lab and field performance evidence generated strictly by the backend Inngest worker workflow (`measure-page-performance`).
+  - Allowing direct table writes from client-accessible paths (via the Supabase client or PostgREST) introduces a severe evidence-tampering vulnerability: workspace owners or admins could forge scores, fabricate Core Web Vitals, alter historical diagnostic metrics, or delete unflattering performance runs.
+- **Security Decisions & Architecture**:
+  - **Migration (`supabase/migrations/20260909130000_restrict_page_performance_metrics_writes.sql`)**:
+    - Dropped all direct client write policies:
+      - `DROP POLICY IF EXISTS "org_admins_insert_performance_metrics" ON public.page_performance_metrics;`
+      - `DROP POLICY IF EXISTS "org_admins_update_performance_metrics" ON public.page_performance_metrics;`
+      - `DROP POLICY IF EXISTS "org_admins_delete_performance_metrics" ON public.page_performance_metrics;`
+    - Retained exactly one policy on `public.page_performance_metrics`:
+      - `org_members_select_performance_metrics`: `FOR SELECT USING (is_org_member(organization_id))`
+    - Preserved `ALTER TABLE public.page_performance_metrics FORCE ROW LEVEL SECURITY;`.
+  - **Privileged Server-Side Execution Model**:
+    - In Supabase PostgreSQL, the `service_role` has `rolbypassrls = true`, while `authenticated` and `anon` have `rolbypassrls = false`.
+    - PostgreSQL `FORCE ROW LEVEL SECURITY` strictly applies to ordinary roles and table owners, but roles with the superuser-level `BYPASSRLS` attribute bypass RLS.
+    - Server-side Inngest workers execute using `createPrivilegedSupabaseClient()` with `SUPABASE_SERVICE_ROLE_KEY`. This allows legitimate background workflow steps to insert and update performance records cleanly without exposing any client write path.
+  - **No Client Write API**:
+    - The API surface only exposes `GET /api/projects/:projectId/pages/:pageId/audits/:auditRunId/performance`. No `POST`, `PUT`, `PATCH`, or `DELETE` routes exist for performance metrics.
+  - **Cascade Deletions Maintained**:
+    - `page_performance_metrics` has foreign key constraints referencing `monitored_pages(id) ON DELETE CASCADE`, `projects(id) ON DELETE CASCADE`, and `organizations(id) ON DELETE CASCADE`.
+    - Project, page, or organization deletions cascade cleanly at the database engine level without requiring manual client `DELETE` policies on child tables.
+- **Verification Evidence**:
+  - Migration applied live to dedicated Supabase project `qzlffxlmrhqfjeohsnkm`.
+  - Verified via `pg_policies`: exactly 1 policy exists (`org_members_select_performance_metrics`).
+  - Live smoke test (`apps/api/tests/performance-runtime-smoke.test.ts`):
+    - Authenticated member direct `INSERT` is rejected with PostgreSQL error `42501` (`new row violates row-level security policy`).
+    - Authenticated member direct `UPDATE` affects 0 rows, leaving the database score intact.
+    - Authenticated member direct `DELETE` affects 0 rows, leaving the database row intact.
+    - Cross-tenant member read returns 0 rows.
+    - Anonymous client read returns 0 rows and direct `INSERT` is rejected (`42501`).
+    - Server-side workflow persistence (`adminClient` / `service_role`) succeeds cleanly.
+    - Authenticated member `SELECT` reads the persisted performance metrics.
+  - 898 workspace tests passing across 100 test files (1 skipped). Production build verified.
+
+## D69 — Automated axe-core Accessibility Evaluation and Evidence Architecture (WCAG 2.1 AA)
+
+- **Problem & Context**:
+  - Landing page conversion and user experience depend heavily on accessibility compliance (adequate color contrast, accessible interactive targets, clear form labels, landmark structures, and screen reader compatibility).
+  - Growth teams require automated, machine-verified accessibility evaluation across both mobile and desktop viewports without regressing the core static-HTML audit speed, scoring algorithms, or multi-tenant security guarantees.
+- **Architecture Decisions**:
+  - **Pluggable Accessibility Provider Abstraction**:
+    - Defined `AccessibilityAuditProvider` interface in `@pagepilot/audit-engine` with `evaluate(url, options)` and `evaluateBoth(url, options)` returning normalized `PageAccessibilityResult` and `DualAccessibilityResult`.
+    - Implemented `PlaywrightAxeProvider`: launches sandboxed Chromium, navigates to the target page under strict SSRF interception, injects `axe-core`, and executes automated WCAG 2.1 AA checks (`wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`).
+    - Implemented `MockAccessibilityProvider`: deterministic mock returning customizable, predictable violation payloads for unit, integration, and CI testing.
+  - **Browser Infrastructure Hardening & Reuse**:
+    - Refactored common Chromium launch logic into `packages/audit-engine/src/browser/browser-launcher.ts` (`launchHardenedBrowser`, `createSandboxedPage`).
+    - Shared security configurations (sandbox flags, disabled blink features, 30s timeouts, installed Chrome/Edge fallback) reused across screenshot capture (Task 6.1) and accessibility evaluation (Task 6.5).
+    - Outbound SSRF protection (`page.route('**/*')`) and pre-navigation DNS validation (`blockNonRoutableIps`) strictly enforced on all initial requests and subresources.
+  - **Strict Normalization & Data Model Refinements**:
+    - **Impact Normalization (`normalizeAxeImpact`)**: axe-core's `impact` can return `null` or `undefined` for certain incomplete or custom rules. Normalized to `"unknown"`, ensuring 100% type safety and satisfying PostgreSQL CHECK constraints `('critical', 'serious', 'moderate', 'minor', 'unknown')`.
+    - **Canonical Selector Evidence**: `nodes[].target` is established as the sole canonical selector evidence in PostgreSQL and Zod contracts. Redundant duplicate `selectors` columns were eliminated to prevent data divergence. Canonical selectors are derived deterministically using `extractSelectorsFromNodes(nodes)`.
+    - **Bounded Diagnostic Payloads**: Node HTML snippets are stripped of `<script>` tags and truncated to 500 characters (`sanitizeAndTruncateNodeHtml`). Failure summaries are truncated to 1,000 characters (`truncateFailureSummary`). At most 10 diagnostic element snippets are persisted per violation rule, while `nodesCount` preserves the true total.
+    - **Provenance Label**: `AUTOMATED ACCESSIBILITY EVIDENCE` is permanently affixed to all evaluations and UI views.
+  - **Database Persistence & SELECT-Only Client Access**:
+    - Migration `supabase/migrations/20260910120000_accessibility_evidence.sql` creating:
+      - `public.accessibility_evaluations`: stores evaluation run metadata, strategy (`mobile` | `desktop`), status (`completed` | `failed`), violation counts, passes counts, incomplete counts, impact summary counts (`critical`, `serious`, `moderate`, `minor`, `unknown`, `total`), error messages, schema version (`"1.0.0"`), and provenance label.
+      - `public.accessibility_evidence`: stores granular violation rules, rule ID, impact, description, help text, help URL, tags (`wcag2a`, `wcag2aa`, etc.), affected node count, and sanitized diagnostic node snippets JSONB.
+    - **Forced RLS & Revocation of Direct Client Writes**:
+      - `FORCE ROW LEVEL SECURITY` enabled on both tables.
+      - Exactly one SELECT policy created per table: `org_members_select_accessibility_evaluations` and `org_members_select_accessibility_evidence` granting read access to verified organization members.
+      - Direct client `INSERT`, `UPDATE`, and `DELETE` policies are strictly withheld to prevent evidence tampering or score fabrication.
+      - Persisted exclusively server-side via `createPrivilegedSupabaseClient()` with `SUPABASE_SERVICE_ROLE_KEY` in Inngest background workers.
+  - **Durable Inngest Workflow Integration (Step 8)**:
+    - Added Step 8 `evaluate-page-accessibility` in `execute-audit-workflow` (`packages/workflows/src/functions/audit-workflow.ts`).
+    - **Failure Isolation**: Any accessibility evaluation error (e.g. navigation timeout, browser crash, unparseable DOM) is caught and recorded in `accessibility_evaluations` as status `failed` with error message. It **never fails the static audit report or disrupts downstream alert delivery**.
+    - **Replay Idempotency**: Inspects existing evaluations for the current audit run before launching browser processes.
+  - **API Surface & Safe Multi-Tenant Isolation**:
+    - `GET /api/projects/:projectId/pages/:pageId/audits/:auditRunId/accessibility` mounted under authenticated project routes.
+    - Returns `{ accessibility: { mobile, desktop, provenance } }`.
+    - Enforces organization membership and returns safe `404 Not Found` for mismatched project, page, or cross-tenant IDs.
+  - **Web Client UI (`apps/web/src/features/audits/components/accessibility-evidence-card.tsx`)**:
+    - `<AccessibilityEvidenceCard />` embedded into `HistoricalReportView`:
+      - Viewport switcher (Mobile 375x812 default, Desktop 1280x800).
+      - `AUTOMATED ACCESSIBILITY EVIDENCE` provenance badge.
+      - Impact summary badge grid (Critical, Serious, Moderate, Minor, Unknown).
+      - Filterable violation list with rule IDs, descriptions, WCAG tags, Deque help links, affected node count, and diagnostic element snippets with code formatting.
+      - Accessible loading, empty, and failed error states.
+  - **Static Score Invariance & Outbound Alerts**:
+    - Static HTML audit scores, `report_payload`, `score_snapshots`, findings, diff engine, and alert evaluation remain 100% strictly invariant.
+    - Zero outbound alerts triggered in Task 6.5.
+- **Verification Evidence**:
+  - 950 workspace tests passing across 107 test files (1 skipped).
+  - 22 accessibility contract tests (`packages/contracts/tests/accessibility-types.test.ts`).
+  - 6 accessibility provider tests (`packages/audit-engine/tests/accessibility-provider.test.ts`).
+  - 3 durable workflow accessibility tests (`packages/workflows/tests/audit-workflow-accessibility.test.ts`).
+  - 7 API authentication, RBAC, and accessibility tests (`apps/api/tests/accessibility-api.test.ts`).
+  - 6 Web UI accessibility evidence card tests (`apps/web/tests/accessibility-evidence-card.test.tsx`).
+  - 25 migration schema tests (`packages/contracts/tests/migration-schema.test.ts`).
+  - Runtime smoke verification (`apps/api/tests/accessibility-runtime-smoke.test.ts`):
+    - Live dedicated Supabase migration & RLS enforcement on `public.accessibility_evaluations` and `public.accessibility_evidence` (INSERT, SELECT, UPDATE, DELETE).
+    - Client write rejection: authenticated member direct `INSERT` is rejected (`42501`), `UPDATE` affects 0 rows, `DELETE` affects 0 rows.
+    - Real Playwright + axe-core execution against `https://example.com` (mobile + desktop).
+    - Static audit score invariance verification: byte-for-byte serialized report payload identity before and after accessibility evaluation.
+    - Step 8 failure isolation proof: simulated accessibility failure leaves static audit completed and alert evaluation intact.
+    - Zero server secrets in production web client bundle (`apps/web/dist`).
+
+## D70 — Commercial Billing, Quota Enforcement & Crash-Safe Webhook Ledger (Milestone 7 Task 7.1)
+
+- **Problem & Context**:
+  - As PagePilot transitions from an open preview platform to a commercial UX intelligence system, organizations require clear subscription tiers, automated billing, and server-enforced quotas.
+  - Naive client-side checks or separate read-then-write backend validations are vulnerable to race conditions (e.g. concurrent page additions or simultaneous audit submissions exceeding quotas).
+  - Stripe webhook processing must be robust against duplicate deliveries, worker crashes midway through execution, and out-of-order event arrivals from Stripe's distributed delivery network.
+- **Architecture & Technical Decisions**:
+  - **Plan Tiers and Limits (`@pagepilot/contracts`)**:
+    - Defined `PLAN_TIERS`: `free`, `pro`, `team`, `enterprise`.
+    - Defined `PLAN_LIMITS`:
+      - `free`: 1 monitored page, 10 audits/month.
+      - `pro`: 10 monitored pages, 100 audits/month.
+      - `team`: 50 monitored pages, 500 audits/month.
+      - `enterprise`: 250 monitored pages, 2,500 audits/month.
+  - **Database Persistence & SELECT-Only Client Access**:
+    - Migration `supabase/migrations/20260911120000_commercial_billing_and_subscriptions.sql` creating:
+      - `public.subscriptions`: stores organization subscription status (`trialing`, `active`, `past_due`, `canceled`, `unpaid`, `incomplete`, `incomplete_expired`, `paused`), tier, customer ID, subscription ID, period boundaries, cancellation timestamps, and grace period markers.
+      - `public.usage_records`: tracks monthly audit reservations per organization and billing period window.
+      - `public.stripe_webhook_events`: persistent event ledger tracking `stripe_event_id`, event type, status (`processing`, `processed`, `failed`, `ignored`), attempt count, lease expiration timestamps, error details, and monotonic `event_created_at`.
+    - **Strict Row-Level Security (RLS)**:
+      - `FORCE ROW LEVEL SECURITY` enabled across all 3 tables.
+      - Exactly one SELECT policy created per tenant table: `org_members_select_subscriptions` and `org_members_select_usage_records` granting read-only access to verified organization members.
+      - Zero client write policies: all mutations are performed strictly server-side using `createPrivilegedSupabaseClient()` with `SUPABASE_SERVICE_ROLE_KEY`.
+      - `public.stripe_webhook_events` has zero client policies (invisible to client applications).
+  - **Atomic Concurrency & Race-Safe Quotas (PostgreSQL Stored Procedures)**:
+    - `create_monitored_page_atomic`: Locks the organization subscription row (`FOR UPDATE`), evaluates active pages count against plan limit, inserts the new page, or raises exception `PAGE_QUOTA_EXCEEDED`.
+    - `create_audit_run_atomic`: Locks the organization subscription and usage record (`FOR UPDATE`), checks monthly audit quota, inserts `audit_runs` with `audit_run_id`, increments usage or idempotently reuses existing audit run if already registered, or raises `AUDIT_QUOTA_EXCEEDED`.
+    - Concurrency tests demonstrate that concurrent requests can never exceed page or monthly audit limits.
+  - **Audit Quota Reservation Semantics**:
+    - Audits are counted toward monthly quota at the moment `audit_run` is accepted/created.
+    - Idempotent re-execution or retries of an existing `audit_run_id` consume 0 additional quota.
+    - Downstream analysis failures retain the reservation, preventing repeated unmetered re-runs.
+  - **Crash-Safe Stripe Webhook Event Ledger with Bounded Leases**:
+    - `claim_stripe_webhook_event`: Atomically claims new events or reclaims expired `processing` events (60-second lease timeout) or retryable `failed` events; skips already `processed` or `ignored` events.
+    - `apply_stripe_subscription_update_atomic`: Monotonic `event_created_at` timestamp guard prevents out-of-order older Stripe events from overwriting newer subscription state.
+    - `finalize_stripe_webhook_event`: Commits final status or logs error without stranding leases.
+    - Failed mutations return HTTP 500, allowing Stripe's retry mechanism to re-deliver the event while tracking failure attempts in the ledger.
+  - **Production Fail-Closed Configuration (`resolveBillingMode`)**:
+    - Centralized `resolveBillingMode(env)` supports `BILLING_MODE = "enforce"` (production default) and `"bypass"` (development/staging bypass).
+    - If `NODE_ENV === "production"` and `BILLING_MODE === "bypass"`, the server throws `ConfigurationError` and refuses to boot, preventing accidental unmetered production deployments.
+  - **Non-Destructive Downgrade Auto-Pausing**:
+    - When an organization downgrades or cancels, excess active pages beyond the new plan limit are automatically paused (`is_active = false`), rather than deleted.
+    - Historical audit runs, reports, visual comparisons, and performance evidence remain 100% preserved and accessible.
+  - **Structured HTTP 402 Payment Required & Web UI**:
+    - API endpoints return `{ code: "PAYMENT_REQUIRED", message, retryable: false }` with HTTP 402 on quota exhaustion.
+    - Frontend handles 402 globally with `<QuotaLimitModal />`, directing users to the `<BillingSettingsCard />` for self-serve Stripe checkout or customer portal access.
+    - Role-based gating ensures only `owner` and `admin` can initiate checkout or open the customer portal.
+- **Verification Evidence**:
+  - 986 workspace tests passing across 111 test files (1 skipped).
+  - 14 billing contract tests (`packages/contracts/tests/billing-types.test.ts`).
+  - 26 migration schema tests (`packages/contracts/tests/migration-schema.test.ts`).
+  - 5 billing concurrency tests (`apps/api/tests/billing-concurrency.test.ts`).
+  - 7 Stripe webhook crash-safe ledger tests (`apps/api/tests/stripe-webhook.test.ts`).
+  - 3 live Supabase billing runtime smoke tests (`apps/api/tests/billing-runtime-smoke.test.ts`) on dedicated project `qzlffxlmrhqfjeohsnkm`.
+  - 6 Web UI billing settings card and quota modal tests (`apps/web/tests/billing-card.test.tsx`).
+  - Static audit invariance verified (`apps/api/tests/analyze-api.test.ts`, `apps/api/tests/analyze-pipeline.test.ts`).
+  - Client secret scan: 0 secrets leaked in `apps/web/dist`.
+  - Production build (`tsc -b && vite build`) and workspace typecheck (`tsc -b`) pass with 0 errors.
+
+
+
+
+
 
 
 

@@ -86,6 +86,17 @@ import type { VisualAnalysisStore } from "../visual-analysis/visual-analysis-sto
 import { SupabaseVisualAnalysisStore } from "../visual-analysis/visual-analysis-store.js";
 import type { VisualDiffStore } from "../visual-diff/visual-diff-store.js";
 import { SupabaseVisualDiffStore } from "../visual-diff/visual-diff-store.js";
+import type { PerformanceStore } from "../performance/performance-store.js";
+import { SupabasePerformanceStore } from "../performance/performance-store.js";
+import type { AccessibilityStore } from "../accessibility/accessibility-store.js";
+import { SupabaseAccessibilityStore } from "../accessibility/accessibility-store.js";
+import type { BillingStore } from "../billing/billing-store.js";
+import type { BillingProvider } from "../billing/stripe-provider.js";
+import {
+  createBillingRouter,
+  createStripeWebhookHandler,
+} from "../billing/routes.js";
+import { resolveBillingMode } from "@pagepilot/contracts";
 
 export interface AppOptions extends AuthMiddlewareOptions {
   /** Injectable for tests; production uses the real safe-fetch pipeline. */
@@ -108,6 +119,10 @@ export interface AppOptions extends AuthMiddlewareOptions {
   getVisualAnalysisStore?: (req: Request) => VisualAnalysisStore;
   /** Injectable for tests; production instantiates SupabaseVisualDiffStore with user authToken. */
   getVisualDiffStore?: (req: Request) => VisualDiffStore;
+  /** Injectable for tests; production instantiates SupabasePerformanceStore with user authToken. */
+  getPerformanceStore?: (req: Request) => PerformanceStore;
+  /** Injectable for tests; production instantiates SupabaseAccessibilityStore with user authToken. */
+  getAccessibilityStore?: (req: Request) => AccessibilityStore;
   /** Injectable for tests; DNS resolver for SSRF verification */
   dnsResolver?: DnsResolver;
   /** Injectable for tests; public share rate limiter */
@@ -118,6 +133,12 @@ export interface AppOptions extends AuthMiddlewareOptions {
   inngestFunctions?: any[];
   /** Injectable for tests; workflow persistence store */
   getWorkflowStore?: () => WorkflowPersistenceStore;
+  /** Injectable for tests; production instantiates SupabaseBillingStore with user authToken. */
+  getBillingStore?: (req: Request) => BillingStore;
+  /** Injectable for tests; billing provider (Stripe or Mock) */
+  billingProvider?: BillingProvider;
+  /** Injectable for tests; Stripe webhook secret override */
+  stripeWebhookSecret?: string;
 }
 
 export function sendApiError(
@@ -185,6 +206,9 @@ interface BodyParserFailure {
 }
 
 export function createApp(options: AppOptions = {}): Express {
+  // Fail-closed startup assertion: verifies production billing configuration
+  resolveBillingMode();
+
   const analyzeUrl = options.analyzeUrl ?? analyzeTarget;
   const isRateLimited = makeRateLimiter();
   const app = express();
@@ -216,6 +240,24 @@ export function createApp(options: AppOptions = {}): Express {
   });
 
   app.use((req, _res, next) => {
+    const isStripeWebhook =
+      req.originalUrl === "/api/webhooks/stripe" ||
+      req.path === "/api/webhooks/stripe";
+
+    if (isStripeWebhook) {
+      if (Buffer.isBuffer(req.body) || typeof req.body === "string") {
+        (req as any).rawBody = req.body;
+        next();
+        return;
+      }
+      express.raw({ type: "application/json" })(req, _res, (err) => {
+        if (err) return next(err);
+        (req as any).rawBody = req.body;
+        next();
+      });
+      return;
+    }
+
     if (req.body !== undefined && req.body !== null) {
       normalizePlatformBody(req);
       next();
@@ -410,8 +452,35 @@ export function createApp(options: AppOptions = {}): Express {
       getScreenshotsStore: options.getScreenshotsStore,
       getVisualAnalysisStore: options.getVisualAnalysisStore,
       getVisualDiffStore: options.getVisualDiffStore,
+      getPerformanceStore: options.getPerformanceStore,
+      getAccessibilityStore: options.getAccessibilityStore,
       dnsResolver: options.dnsResolver,
       analyzeUrl: options.analyzeUrl,
+    }),
+  );
+
+  // -------------------------------------------------------------------------
+  // Stripe Webhook Endpoint (Unauthenticated, Signature-Verified)
+  // -------------------------------------------------------------------------
+  app.post(
+    "/api/webhooks/stripe",
+    createStripeWebhookHandler({
+      getBillingStore: options.getBillingStore
+        ? (req) => options.getBillingStore!(req)
+        : undefined,
+      billingProvider: options.billingProvider,
+      stripeWebhookSecret: options.stripeWebhookSecret,
+    }),
+  );
+
+  // -------------------------------------------------------------------------
+  // Authenticated Billing Routes (Protected)
+  // -------------------------------------------------------------------------
+  app.use(
+    "/api/billing",
+    createBillingRouter({
+      getBillingStore: options.getBillingStore,
+      billingProvider: options.billingProvider,
     }),
   );
 
@@ -450,12 +519,32 @@ export function createApp(options: AppOptions = {}): Express {
       // In test environments without Supabase credentials, visualDiffStore is optional
     }
 
+    let performanceStore: PerformanceStore | undefined;
+    try {
+      performanceStore =
+        options.getPerformanceStore?.({} as Request) ??
+        new SupabasePerformanceStore();
+    } catch {
+      // In test environments without Supabase credentials, performanceStore is optional
+    }
+
+    let accessibilityStore: AccessibilityStore | undefined;
+    try {
+      accessibilityStore =
+        options.getAccessibilityStore?.({} as Request) ??
+        new SupabaseAccessibilityStore();
+    } catch {
+      // In test environments without Supabase credentials, accessibilityStore is optional
+    }
+
     return [
       createAuditWorkflow({
         auditStore: store,
         screenshotStore,
         visualAnalysisStore,
         visualDiffStore,
+        performanceStore,
+        accessibilityStore,
         analyzeUrl: options.analyzeUrl,
       }),
       createWeeklyScheduler({

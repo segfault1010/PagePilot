@@ -445,4 +445,128 @@ describe("Supabase Multi-Tenant SQL Migration Validation", () => {
     expect(diffSql).toContain("public.get_org_role(organization_id) IN ('owner', 'admin', 'member')");
     expect(diffSql).toContain("public.is_org_admin_or_owner(organization_id)");
   });
+
+  it("defines page_performance_metrics table with forced RLS, unique constraint, and role policies", () => {
+    const perfSql = getMigrationSql("20260909120000_page_performance_metrics.sql");
+
+    // Table creation
+    expect(perfSql).toContain("CREATE TABLE IF NOT EXISTS public.page_performance_metrics");
+
+    // Foreign keys & cascades
+    expect(perfSql).toMatch(/organization_id\s+UUID\s+NOT\s+NULL\s+REFERENCES\s+public\.organizations\(id\)\s+ON\s+DELETE\s+CASCADE/i);
+    expect(perfSql).toMatch(/project_id\s+UUID\s+NOT\s+NULL\s+REFERENCES\s+public\.projects\(id\)\s+ON\s+DELETE\s+CASCADE/i);
+    expect(perfSql).toMatch(/monitored_page_id\s+UUID\s+NOT\s+NULL\s+REFERENCES\s+public\.monitored_pages\(id\)\s+ON\s+DELETE\s+CASCADE/i);
+    expect(perfSql).toMatch(/audit_run_id\s+UUID\s+NOT\s+NULL\s+REFERENCES\s+public\.audit_runs\(id\)\s+ON\s+DELETE\s+CASCADE/i);
+    expect(perfSql).toMatch(/audit_report_id\s+UUID\s+REFERENCES\s+public\.audit_reports\(id\)\s+ON\s+DELETE\s+SET\s+NULL/i);
+
+    // Check constraints & uniqueness
+    expect(perfSql).toContain("CHECK (strategy IN ('mobile', 'desktop'))");
+    expect(perfSql).toContain("CHECK (status IN ('completed', 'failed', 'unavailable'))");
+    expect(perfSql).toContain("CHECK (performance_score >= 0 AND performance_score <= 100)");
+    expect(perfSql).toContain("CONSTRAINT uq_performance_metrics_run_strategy UNIQUE (audit_run_id, strategy)");
+
+    // RLS enabled and forced
+    expect(perfSql).toContain("ALTER TABLE public.page_performance_metrics ENABLE ROW LEVEL SECURITY;");
+    expect(perfSql).toContain("ALTER TABLE public.page_performance_metrics FORCE ROW LEVEL SECURITY;");
+
+    // RLS policies
+    expect(perfSql).toContain("org_members_select_performance_metrics");
+    expect(perfSql).toContain("org_admins_insert_performance_metrics");
+    expect(perfSql).toContain("org_admins_update_performance_metrics");
+    expect(perfSql).toContain("org_admins_delete_performance_metrics");
+
+    // Role gating
+    expect(perfSql).toContain("public.is_org_member(organization_id)");
+    expect(perfSql).toContain("public.is_org_admin_or_owner(organization_id)");
+  });
+
+  it("defines restrict_page_performance_metrics_writes migration dropping client write policies", () => {
+    const dropSql = getMigrationSql("20260909130000_restrict_page_performance_metrics_writes.sql");
+
+    expect(dropSql).toContain('DROP POLICY IF EXISTS "org_admins_insert_performance_metrics" ON public.page_performance_metrics;');
+    expect(dropSql).toContain('DROP POLICY IF EXISTS "org_admins_update_performance_metrics" ON public.page_performance_metrics;');
+    expect(dropSql).toContain('DROP POLICY IF EXISTS "org_admins_delete_performance_metrics" ON public.page_performance_metrics;');
+  });
+
+  it("defines accessibility_evaluations and accessibility_evidence tables with forced RLS and SELECT-only client access", () => {
+    const a11ySql = getMigrationSql("20260910120000_accessibility_evidence.sql");
+
+    // Table creation
+    expect(a11ySql).toContain("CREATE TABLE IF NOT EXISTS public.accessibility_evaluations");
+    expect(a11ySql).toContain("CREATE TABLE IF NOT EXISTS public.accessibility_evidence");
+
+    // Foreign keys & cascades
+    expect(a11ySql).toMatch(/organization_id\s+UUID\s+NOT\s+NULL\s+REFERENCES\s+public\.organizations\(id\)\s+ON\s+DELETE\s+CASCADE/i);
+    expect(a11ySql).toMatch(/project_id\s+UUID\s+NOT\s+NULL\s+REFERENCES\s+public\.projects\(id\)\s+ON\s+DELETE\s+CASCADE/i);
+    expect(a11ySql).toMatch(/monitored_page_id\s+UUID\s+NOT\s+NULL\s+REFERENCES\s+public\.monitored_pages\(id\)\s+ON\s+DELETE\s+CASCADE/i);
+    expect(a11ySql).toMatch(/audit_run_id\s+UUID\s+NOT\s+NULL\s+REFERENCES\s+public\.audit_runs\(id\)\s+ON\s+DELETE\s+CASCADE/i);
+    expect(a11ySql).toMatch(/evaluation_id\s+UUID\s+REFERENCES\s+public\.accessibility_evaluations\(id\)\s+ON\s+DELETE\s+CASCADE/i);
+
+    // Check constraints & uniqueness
+    expect(a11ySql).toContain("CHECK (strategy IN ('mobile', 'desktop'))");
+    expect(a11ySql).toContain("CHECK (status IN ('completed', 'failed', 'unavailable'))");
+    expect(a11ySql).toContain("CHECK (impact IN ('critical', 'serious', 'moderate', 'minor', 'unknown'))");
+    expect(a11ySql).toContain("CONSTRAINT uq_accessibility_evaluations_run_strategy UNIQUE (audit_run_id, strategy)");
+
+    // RLS enabled and forced
+    expect(a11ySql).toContain("ALTER TABLE public.accessibility_evaluations ENABLE ROW LEVEL SECURITY;");
+    expect(a11ySql).toContain("ALTER TABLE public.accessibility_evaluations FORCE ROW LEVEL SECURITY;");
+    expect(a11ySql).toContain("ALTER TABLE public.accessibility_evidence ENABLE ROW LEVEL SECURITY;");
+    expect(a11ySql).toContain("ALTER TABLE public.accessibility_evidence FORCE ROW LEVEL SECURITY;");
+
+    // RLS SELECT policies only (zero client write policies)
+    expect(a11ySql).toContain("org_members_select_accessibility_evaluations");
+    expect(a11ySql).toContain("org_members_select_accessibility_evidence");
+    expect(a11ySql).not.toContain("org_admins_insert_accessibility");
+    expect(a11ySql).not.toContain("org_admins_update_accessibility");
+    expect(a11ySql).not.toContain("org_admins_delete_accessibility");
+
+    // Role gating
+    expect(a11ySql).toContain("public.is_org_member(organization_id)");
+  });
+
+  it("defines subscriptions, usage_records, and stripe_webhook_events with forced RLS and atomic stored procedures", () => {
+    const billSql = getMigrationSql("20260911120000_commercial_billing_and_subscriptions.sql");
+
+    // Table creation
+    expect(billSql).toContain("CREATE TABLE IF NOT EXISTS public.subscriptions");
+    expect(billSql).toContain("CREATE TABLE IF NOT EXISTS public.usage_records");
+    expect(billSql).toContain("CREATE TABLE IF NOT EXISTS public.stripe_webhook_events");
+
+    // Foreign keys & cascades
+    expect(billSql).toMatch(/organization_id\s+UUID\s+NOT\s+NULL\s+REFERENCES\s+public\.organizations\(id\)\s+ON\s+DELETE\s+CASCADE/i);
+    expect(billSql).toContain("CONSTRAINT uq_subscriptions_org UNIQUE (organization_id)");
+    expect(billSql).toContain("CONSTRAINT uq_usage_records_org_metric_period UNIQUE (organization_id, metric, period_start)");
+
+    // Constraints & check definitions
+    expect(billSql).toContain("CHECK (plan_id IN ('free', 'pro', 'team', 'enterprise'))");
+    expect(billSql).toContain("CHECK (status IN ('active', 'trialing', 'past_due', 'canceled', 'incomplete', 'unpaid'))");
+    expect(billSql).toContain("CHECK (metric IN ('audit_runs'))");
+    expect(billSql).toContain("CHECK (quantity >= 0)");
+    expect(billSql).toContain("CHECK (status IN ('processing', 'processed', 'failed', 'ignored'))");
+
+    // RLS enabled and forced
+    expect(billSql).toContain("ALTER TABLE public.subscriptions ENABLE ROW LEVEL SECURITY;");
+    expect(billSql).toContain("ALTER TABLE public.subscriptions FORCE ROW LEVEL SECURITY;");
+    expect(billSql).toContain("ALTER TABLE public.usage_records ENABLE ROW LEVEL SECURITY;");
+    expect(billSql).toContain("ALTER TABLE public.usage_records FORCE ROW LEVEL SECURITY;");
+    expect(billSql).toContain("ALTER TABLE public.stripe_webhook_events ENABLE ROW LEVEL SECURITY;");
+    expect(billSql).toContain("ALTER TABLE public.stripe_webhook_events FORCE ROW LEVEL SECURITY;");
+
+    // RLS SELECT policies only (zero client write policies)
+    expect(billSql).toContain("org_members_select_subscriptions");
+    expect(billSql).toContain("org_members_select_usage_records");
+    expect(billSql).toContain("no_client_select_webhook_events");
+    expect(billSql).not.toContain("org_admins_insert_subscriptions");
+    expect(billSql).not.toContain("org_admins_update_subscriptions");
+    expect(billSql).not.toContain("org_admins_delete_subscriptions");
+
+    // Atomic Stored Procedures
+    expect(billSql).toContain("CREATE OR REPLACE FUNCTION public.create_monitored_page_atomic");
+    expect(billSql).toContain("CREATE OR REPLACE FUNCTION public.create_audit_run_atomic");
+    expect(billSql).toContain("CREATE OR REPLACE FUNCTION public.claim_stripe_webhook_event");
+    expect(billSql).toContain("CREATE OR REPLACE FUNCTION public.finalize_stripe_webhook_event");
+    expect(billSql).toContain("CREATE OR REPLACE FUNCTION public.apply_stripe_subscription_update_atomic");
+  });
 });
+

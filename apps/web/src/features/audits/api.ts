@@ -7,6 +7,8 @@ import type {
   AuditScreenshotsResponse,
   VisualAnalysisResponse,
   VisualDiffResponse,
+  AuditPerformanceResponse,
+  AuditAccessibilityResponse,
 } from "@pagepilot/contracts";
 import {
   auditDiffResponseSchema,
@@ -16,6 +18,8 @@ import {
   auditScreenshotsResponseSchema,
   visualAnalysisResponseSchema,
   visualDiffResponseSchema,
+  auditPerformanceResponseSchema,
+  auditAccessibilityResponseSchema,
 } from "@pagepilot/contracts";
 import { getSupabaseClient } from "../auth/supabase-client.js";
 
@@ -288,5 +292,40 @@ export async function fetchVisualDiff(
 
 export const getVisualDiff = fetchVisualDiff;
 
+/**
+ * Fetches measured performance evidence (Lighthouse / PageSpeed Insights) for an audit run.
+ */
+export async function fetchAuditPerformance(
+  projectId: string,
+  pageId: string,
+  auditRunId: string,
+  options: AuditRequestOptions = {}
+): Promise<AuditPerformanceResponse> {
+  const json = await authenticatedFetch<unknown>(
+    `/api/projects/${projectId}/pages/${pageId}/audits/${auditRunId}/performance`,
+    { method: "GET" },
+    options
+  );
+  return auditPerformanceResponseSchema.parse(json);
+}
 
+export const getAuditPerformance = fetchAuditPerformance;
 
+/**
+ * Fetches automated accessibility evaluation (axe-core WCAG 2.1 AA) for an audit run.
+ */
+export async function fetchAuditAccessibility(
+  projectId: string,
+  pageId: string,
+  auditRunId: string,
+  options: AuditRequestOptions = {}
+): Promise<AuditAccessibilityResponse> {
+  const json = await authenticatedFetch<unknown>(
+    `/api/projects/${projectId}/pages/${pageId}/audits/${auditRunId}/accessibility`,
+    { method: "GET" },
+    options
+  );
+  return auditAccessibilityResponseSchema.parse(json);
+}
+
+export const getAuditAccessibility = fetchAuditAccessibility;

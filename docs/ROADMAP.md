@@ -13,9 +13,9 @@ This roadmap defines the evolution of PagePilot from a single-project MVP into a
 | **2. Accounts & Projects** | Saved reports & tenant workspaces | **Complete** | Supabase Auth, organizations, roles, projects, monitored page registry (Live Verified) |
 | **3. Continuous Monitoring** | Automated regression alerts | **Complete** | Inngest weekly workflows, score diffing, email alerts, trend dashboard (Live DB Verified) |
 | **4. Collaboration** | Findings turned into team work | **Complete** | Finding work items (`open`, `resolved`), assignees, notes, read-only share links (Live DB Verified) |
-| **5. Integrations & Measurement** | Growth toolchain connectivity | **Active** | Slack notifications, webhooks, UTM tracking, analytics context import |
-| **6. Deep Analysis Pipeline** | Browser-rendered evidence | **Planned** | Playwright screenshots, vision-assisted hierarchy, Lighthouse, axe checks |
-| **7. Commercial & Enterprise** | Monetization & governance | **Planned** | Stripe subscriptions, usage limits, audit logs, workspace export/deletion |
+| **5. Integrations & Measurement** | Growth toolchain connectivity | **Complete** | Slack notifications, webhooks, UTM tracking, analytics context import |
+| **6. Deep Analysis Pipeline** | Browser-rendered evidence | **Complete** | Playwright screenshots, vision-assisted hierarchy, Lighthouse, axe checks |
+| **7. Commercial & Enterprise** | Monetization & governance | **Active** | Stripe subscriptions, usage limits, audit logs, workspace export/deletion |
 
 ---
 
@@ -265,7 +265,7 @@ This roadmap defines the evolution of PagePilot from a single-project MVP into a
 ---
 
 ### Milestone 6: Deep Analysis Pipeline
-- **Status:** `In Progress (Tasks 6.1, 6.2 & 6.3 Complete & Verified on Dedicated Supabase)`
+- **Status:** `Complete & Verified on Dedicated Supabase (Tasks 6.1–6.5 Complete & Verified)`
 - **Product Outcome:** Augment static HTML audits with browser-rendered measurements and visual evidence without disrupting the safe static-HTML audit baseline.
 - **Dependencies:** Milestone 1, Milestone 3.
 - **Tasks & Execution Plan:**
@@ -300,10 +300,29 @@ This roadmap defines the evolution of PagePilot from a single-project MVP into a
     - Accessible Web UI: `<VisualRegressionCard />` integrated into `HistoricalReportView` and new "Visual Changes" tab with change score pill in `ReportComparisonView`.
     - Invariants: 100% static audit score invariance, deterministic diff invariance, zero outbound alerts in Task 6.3, historical screenshot immutability, zero raw pixel storage.
     - Verified with 852 tests passing across 94 test files (1 skipped), live Supabase migration and RLS verification, dual-screenshot real Playwright smoke capture, static score invariance proof, and build verification.
-  - **Task 6.4 — Lighthouse / PageSpeed Insights Performance:** `Planned`
-    - Core Web Vitals extraction (LCP, CLS, INP) in separate measurement pipeline.
-  - **Task 6.5 — Automated axe-core Accessibility Evaluation:** `Planned`
-    - Automated WCAG 2.1 AA rule evaluation executed inside browser context.
+  - **Task 6.4 — Lighthouse / PageSpeed Insights Performance:** `Complete & Verified`
+    - Core Web Vitals extraction (LCP, CLS, INP) + diagnostic performance metrics (FCP, TBT, TTFB, Speed Index, Lighthouse Performance Score) using Google PageSpeed Insights (PSI) v5 API in a dedicated measurement pipeline.
+    - Pluggable `PerformanceAuditProvider` architecture with `GooglePageSpeedProvider` and deterministic `MockPerformanceProvider`.
+    - Strict CruX field data vs synthetic lab metric separation: INP is field-only and returns `null`/unavailable in synthetic lab audits (never fabricated as zero); Total Blocking Time (TBT) serves as the lab surrogate for responsiveness.
+    - Bounded exponential backoff retry for transient 429/503 errors with a 30-second timeout; graceful handling of public shared consumer quota exhaustion.
+    - Dedicated database migration `20260909120000_page_performance_metrics.sql` creating `public.page_performance_metrics` with forced RLS and 4 role policies, applied live to dedicated Supabase project `qzlffxlmrhqfjeohsnkm`.
+    - Step 7 `measure-page-performance` integrated into durable Inngest `execute-audit-workflow` with complete failure isolation (transient PSI errors never fail the static audit or block alert evaluation) and strategy idempotency.
+    - Authenticated API endpoint `GET /api/projects/:projectId/pages/:pageId/audits/:auditRunId/performance` with viewer read access and safe cross-tenant 404s.
+    - Accessible Web UI `<PerformanceMetricsCard />` in `HistoricalReportView` featuring mobile/desktop switcher, `MEASURED PERFORMANCE EVIDENCE` badge, Lighthouse score gauge, Core Web Vitals, CruX field data, TBT surrogate explanation, diagnostic timings, and top 5 opportunities with estimated savings.
+    - Invariants: 100% static UX score invariance, zero outbound alerts in Task 6.4, and all credentials kept server-side.
+    - Verified with 897 tests passing across 100 test files (1 skipped), live Supabase migration & RLS verification, real PSI call against `example.com`, static score invariance proof, failure isolation proof, and production build verification.
+  - **Task 6.5 — Automated axe-core Accessibility Evaluation:** `Complete & Verified`
+    - Pluggable `AccessibilityAuditProvider` architecture with `PlaywrightAxeProvider` executing `@axe-core/playwright` WCAG 2.1 AA checks (`wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`) in sandboxed Chromium and deterministic `MockAccessibilityProvider`.
+    - Reusable browser infrastructure (`browser-launcher.ts` with `launchHardenedBrowser` and `createSandboxedPage`) sharing security arguments, 30s timeouts, and outbound SSRF interception (`blockNonRoutableIps`) across screenshot capture and accessibility evaluation.
+    - Strict impact normalization via `normalizeAxeImpact` mapping `null`/`undefined` to `"unknown"` ensuring 100% type safety and satisfying PostgreSQL CHECK constraint `('critical', 'serious', 'moderate', 'minor', 'unknown')`.
+    - Canonical selector evidence: `nodes[].target` is the single canonical source of truth in PostgreSQL and contracts; redundant `selectors` column eliminated; selectors derived deterministically via `extractSelectorsFromNodes`.
+    - Bounded payloads: HTML snippets stripped of `<script>` tags and truncated to 500 chars (`sanitizeAndTruncateNodeHtml`), failure summaries truncated to 1,000 chars (`truncateFailureSummary`), max 10 diagnostic snippets per violation rule, and permanent provenance label `AUTOMATED ACCESSIBILITY EVIDENCE`.
+    - Dedicated multi-tenant database migration `20260910120000_accessibility_evidence.sql` creating `public.accessibility_evaluations` and `public.accessibility_evidence` with forced RLS and SELECT-only client access; direct client `INSERT`, `UPDATE`, and `DELETE` policies strictly withheld to prevent evidence tampering.
+    - Durable Step 8 `evaluate-page-accessibility` in Inngest `execute-audit-workflow` with complete failure isolation (axe errors or browser timeouts never fail the static audit report or downstream alerts) and replay idempotency.
+    - Authenticated API endpoint `GET /api/projects/:projectId/pages/:pageId/audits/:auditRunId/accessibility` with viewer read access and safe 404 cross-tenant obfuscation.
+    - Accessible Web UI `<AccessibilityEvidenceCard />` in `HistoricalReportView` featuring mobile/desktop switcher, `AUTOMATED ACCESSIBILITY EVIDENCE` badge, impact summary pills, and filterable violation list with diagnostic element code snippets.
+    - Invariants: 100% static UX score invariance, zero outbound alerts in Task 6.5, and all credentials kept server-side.
+    - Verified with 950 tests passing across 107 test files (1 skipped), live dedicated Supabase migration & RLS verification, real Playwright + axe run against `example.com`, static score invariance proof, Step 8 failure isolation proof, and production build verification.
 - **Must Include:**
   - Separate Playwright screenshot capture pipeline (never replacing safe static fetch).
   - Vision-assisted visual hierarchy review.
@@ -319,9 +338,26 @@ This roadmap defines the evolution of PagePilot from a single-project MVP into a
 ---
 
 ### Milestone 7: Commercial & Enterprise
-- **Status:** `Planned`
+- **Status:** `Active (Task 7.1 Complete & Verified)`
 - **Product Outcome:** Paid self-serve subscription plans and enterprise security controls.
 - **Dependencies:** Milestone 3, Milestone 4.
+- **Tasks:**
+  - **Task 7.1 — Commercial Controls, Stripe Billing & Server-Enforced Plan Limits:** `Complete & Verified`
+    - Bounded tiers (`free`, `pro`, `team`, `enterprise`) with explicit limits for active monitored pages (1, 10, 50, 250) and monthly audits (10, 100, 500, 2,500).
+    - Race-safe atomic monitored-page quota enforcement via PostgreSQL stored procedure `create_monitored_page_atomic` (`FOR UPDATE` locking on subscription).
+    - Race-safe atomic monthly audit quota reservation via stored procedure `create_audit_run_atomic` with replay idempotency (replays consume 0 quota).
+    - Downstream analysis failure retention: reservations are kept on downstream audit failure, preventing unmetered retry abuse.
+    - Crash-safe Stripe webhook event ledger (`public.stripe_webhook_events`) with bounded 60-second leases, crashed worker reclamation, monotonic timestamp out-of-order suppression, duplicate event skipping, and HTTP 500 retry signaling.
+    - Server-owned state with forced RLS and SELECT-only policies for verified organization members; zero client write policies on billing tables.
+    - Production fail-closed `resolveBillingMode(env)` configuration throwing `ConfigurationError` on bypass in production.
+    - Non-destructive downgrade auto-pausing: excess active pages are paused (`is_active = false`) without deleting records or historical reports.
+    - Stripe Checkout & Customer Portal integration with deterministic mock and real providers with role-based authorization gating (`owner` and `admin` only).
+    - Billing Settings UI (`<BillingSettingsCard />`) and global quota modal (`<QuotaLimitModal />`) for HTTP 402 recovery.
+    - Verified with 986 tests passing across 111 test files (1 skipped), live Supabase migration and RLS verification, concurrency tests, crash-safe webhook tests, static audit invariance, and client secret scan.
+  - **Task 7.2 — Tenant Audit Logging & Security Operations:** `Planned`
+  - **Task 7.3 — Workspace Data Export & Compliance (GDPR Deletion):** `Planned`
+  - **Task 7.4 — Programmatic API Keys & Usage Governance:** `Planned`
+  - **Task 7.5 — SAML / SSO Assessment & Enterprise Readiness:** `Planned`
 - **Must Include:**
   - Stripe Billing (monitored page limits, audit run quotas, customer portal).
   - Server-enforced plan limits and grace periods.
@@ -333,3 +369,4 @@ This roadmap defines the evolution of PagePilot from a single-project MVP into a
 - **Acceptance Criteria:**
   - Stripe webhook processing is idempotent and signature-verified.
   - Downgrade/cancellation enforces page limits gracefully without data corruption.
+
