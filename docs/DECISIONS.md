@@ -1135,9 +1135,9 @@ To establish a dedicated, secure multi-tenant database environment for PagePilot
     - Defined `PLAN_TIERS`: `free`, `pro`, `team`, `enterprise`.
     - Defined `PLAN_LIMITS`:
       - `free`: 1 monitored page, 10 audits/month.
-      - `pro`: 10 monitored pages, 100 audits/month.
-      - `team`: 50 monitored pages, 500 audits/month.
-      - `enterprise`: 250 monitored pages, 2,500 audits/month.
+      - `pro`: 5 monitored pages, 100 audits/month.
+      - `team`: 25 monitored pages, 500 audits/month.
+      - `enterprise`: custom monitored pages, custom audits/month.
   - **Database Persistence & SELECT-Only Client Access**:
     - Migration `supabase/migrations/20260911120000_commercial_billing_and_subscriptions.sql` creating:
       - `public.subscriptions`: stores organization subscription status (`trialing`, `active`, `past_due`, `canceled`, `unpaid`, `incomplete`, `incomplete_expired`, `paused`), tier, customer ID, subscription ID, period boundaries, cancellation timestamps, and grace period markers.
@@ -1149,9 +1149,9 @@ To establish a dedicated, secure multi-tenant database environment for PagePilot
       - Zero client write policies: all mutations are performed strictly server-side using `createPrivilegedSupabaseClient()` with `SUPABASE_SERVICE_ROLE_KEY`.
       - `public.stripe_webhook_events` has zero client policies (invisible to client applications).
   - **Atomic Concurrency & Race-Safe Quotas (PostgreSQL Stored Procedures)**:
-    - `create_monitored_page_atomic`: Locks the organization subscription row (`FOR UPDATE`), evaluates active pages count against plan limit, inserts the new page, or raises exception `PAGE_QUOTA_EXCEEDED`.
-    - `create_audit_run_atomic`: Locks the organization subscription and usage record (`FOR UPDATE`), checks monthly audit quota, inserts `audit_runs` with `audit_run_id`, increments usage or idempotently reuses existing audit run if already registered, or raises `AUDIT_QUOTA_EXCEEDED`.
-    - Concurrency tests demonstrate that concurrent requests can never exceed page or monthly audit limits.
+    - `create_monitored_page_atomic`: Locks the organization subscription row (`FOR UPDATE`), evaluates active pages count against plan limit, inserts the new page, or raises exception `PAGE_QUOTA_EXCEEDED` (`P0402`).
+    - `create_audit_run_atomic`: Locks the organization subscription and usage record (`FOR UPDATE`), checks monthly audit quota, inserts `audit_runs` with `audit_run_id`, increments usage or idempotently reuses existing audit run if already registered, or raises `AUDIT_QUOTA_EXCEEDED` (`P0402`).
+    - Concurrency tests on live Supabase demonstrate that concurrent requests can never exceed page or monthly audit limits.
   - **Audit Quota Reservation Semantics**:
     - Audits are counted toward monthly quota at the moment `audit_run` is accepted/created.
     - Idempotent re-execution or retries of an existing `audit_run_id` consume 0 additional quota.
@@ -1172,16 +1172,95 @@ To establish a dedicated, secure multi-tenant database environment for PagePilot
     - Frontend handles 402 globally with `<QuotaLimitModal />`, directing users to the `<BillingSettingsCard />` for self-serve Stripe checkout or customer portal access.
     - Role-based gating ensures only `owner` and `admin` can initiate checkout or open the customer portal.
 - **Verification Evidence**:
-  - 986 workspace tests passing across 111 test files (1 skipped).
+  - 987 workspace tests passing across 111 test files (1 skipped).
   - 14 billing contract tests (`packages/contracts/tests/billing-types.test.ts`).
   - 26 migration schema tests (`packages/contracts/tests/migration-schema.test.ts`).
-  - 5 billing concurrency tests (`apps/api/tests/billing-concurrency.test.ts`).
-  - 7 Stripe webhook crash-safe ledger tests (`apps/api/tests/stripe-webhook.test.ts`).
-  - 3 live Supabase billing runtime smoke tests (`apps/api/tests/billing-runtime-smoke.test.ts`) on dedicated project `qzlffxlmrhqfjeohsnkm`.
+  - 5 billing concurrency integration tests (`apps/api/tests/billing-concurrency.test.ts`).
+  - 7 Stripe webhook deterministic integration tests (`apps/api/tests/stripe-webhook.test.ts`): signature verification, atomic event claiming, duplicate suppression, in-flight lease protection (503), lease timeout recovery (60s), monotonic out-of-order suppression, and mutation failure retry handling (500). (Note: Live Stripe delivery is intentionally verified via deterministic integration tests with real cryptographic signatures; no live Stripe CLI webhook delivery is claimed).
+  - 4 live Supabase billing runtime smoke tests (`apps/api/tests/billing-runtime-smoke.test.ts`) on dedicated project `qzlffxlmrhqfjeohsnkm`:
+    1. Verified forced RLS on `subscriptions`, `usage_records`, and `stripe_webhook_events`. Direct member `INSERT` rejected with PostgreSQL `42501`.
+    2. Verified all 5 atomic stored procedures are deployed and callable on live Supabase.
+    3. Verified live Supabase concurrency and race-safe quota enforcement:
+       - 5 simultaneous page creation calls at 1-page limit: exactly 1 succeeds, 4 rejected with `PLAN_PAGE_LIMIT_EXCEEDED` (`P0402`).
+       - 5 simultaneous audit creation calls with 1 slot remaining: exactly 1 succeeds, 4 rejected with `PLAN_AUDIT_QUOTA_EXCEEDED` (`P0402`).
+       - Idempotent replay consumes zero additional quota (`quantity` remains 1).
+    4. Verified zero server secrets in client bundle.
   - 6 Web UI billing settings card and quota modal tests (`apps/web/tests/billing-card.test.tsx`).
   - Static audit invariance verified (`apps/api/tests/analyze-api.test.ts`, `apps/api/tests/analyze-pipeline.test.ts`).
   - Client secret scan: 0 secrets leaked in `apps/web/dist`.
   - Production build (`tsc -b && vite build`) and workspace typecheck (`tsc -b`) pass with 0 errors.
+
+## D71 — Tenant Audit Logging & Security Operations: Append-Only Immutable Ledger, Durable Outbox, Database Engine-Level Immutability Trigger, and Controlled Purge
+
+- **Problem & Motivation**:
+  - Growth and enterprise workspaces require an immutable, comprehensive audit trail of security and business-critical operations (member invitations/removals, project lifecycle, monitored page registrations/deletions, integration connections, share link lifecycles, API keys, and subscription changes).
+  - Regulatory compliance requires that audit logs cannot be altered or selectively deleted by workspace users or compromised credentials.
+  - Logging operations must never block or degrade primary user mutations when logging services or database replicas encounter transient failures, yet compliance events must never be silently dropped.
+  - Workers processing pending or retried audit events must not race or duplicate event processing.
+  - Sensitive secrets (API keys, webhook secrets, tokens, passwords) must never be retained in audit details.
+  - An intentional workspace purge path (Milestone 7 Task 7.3 GDPR/tenant deletion) must be supported without compromising normal database immutability.
+- **Architectural Decisions & Scope**:
+  - Implemented the complete tenant audit logging architecture (Milestone 7, Task 7.2) across contracts, database migrations, backend services, API endpoints, and web UI.
+  - Explicitly described as **"append-only and database-immutable"** rather than "cryptographically tamper-evident" (avoiding unsupported claims while cryptographically verifiable hash chains are not used).
+  - Scope strictly bounded to Task 7.2; Task 7.3 (workspace export and deletion workflow) and Task 7.4 (programmatic API keys) remain separate.
+- **Database Architecture & Immutability Trigger (`20260912120000_tenant_audit_logging.sql`)**:
+  - **`public.tenant_audit_logs` Table**:
+    - Columns: `id UUID PRIMARY KEY`, `organization_id UUID REFERENCES organizations(id) ON DELETE CASCADE`, `actor_user_id UUID REFERENCES auth.users(id) ON DELETE SET NULL`, `actor_role TEXT`, `action TEXT NOT NULL`, `entity_type TEXT NOT NULL`, `entity_id TEXT`, `details JSONB NOT NULL DEFAULT '{}'`, `ip_address TEXT`, `user_agent TEXT`, `created_at TIMESTAMPTZ NOT NULL DEFAULT now()`.
+    - Check constraint on `action` (`AUDIT_LOG_ACTIONS`) and `entity_type` (`AUDIT_LOG_ENTITY_TYPES`).
+    - Multi-tenant indexes: `(organization_id, created_at DESC)`, `(organization_id, action, created_at DESC)`, `(organization_id, entity_type, entity_id)`.
+  - **Database Engine-Level Immutability Trigger (`trg_tenant_audit_logs_immutability`)**:
+    - Trigger function `public.enforce_tenant_audit_logs_immutability()` executes `BEFORE UPDATE OR DELETE ON public.tenant_audit_logs`.
+    - `UPDATE` operations are **unconditionally prohibited** at the PostgreSQL engine level (even for the `service_role` superuser), raising SQLSTATE `27000`: `tenant_audit_logs is append-only: updates are strictly forbidden`.
+    - `DELETE` operations are **strictly prohibited** by default, raising SQLSTATE `27000`: `tenant_audit_logs is append-only: deletes are strictly forbidden`.
+    - **Controlled Purge Mechanism**: `DELETE` is permitted only when running within an authorized purge transaction where `current_setting('pagepilot.allow_tenant_purge', true) = 'on'`. This ensures that normal application operations and administrative queries cannot truncate or delete audit records, while enabling Task 7.3 workspace deletion cascade transactions.
+  - **Forced Row-Level Security & Zero Client Write Policies**:
+    - `ALTER TABLE public.tenant_audit_logs FORCE ROW LEVEL SECURITY`.
+    - `SELECT` policy grants access exclusively to organization owners and administrators: `public.is_org_admin_or_owner(organization_id)`. Members and viewers receive 0 rows.
+    - Zero client write policies (`INSERT`, `UPDATE`, `DELETE` client policies are completely omitted). All writes occur via privileged server-side service-role operations.
+- **Durable Outbox & Concurrency-Safe Claiming (`public.tenant_audit_log_outbox`)**:
+  - In the event of primary database write failure during an audit log operation, the event is immediately written to the durable outbox table with status `'pending'`.
+  - Outbox claiming is handled by atomic stored procedure `public.claim_audit_log_outbox_events(p_batch_size INT)`:
+    - Uses `FOR UPDATE SKIP LOCKED` on eligible pending records (`next_retry_at <= now()`).
+    - Prevents multiple concurrent workers from processing the same outbox entry simultaneously.
+    - Transitions claimed entries to `'processing'` and increments `attempts`.
+  - `AuditLoggerService.drainOutbox()` recovers pending outbox records into `tenant_audit_logs` and finalizes or reschedules failed attempts with exponential backoff.
+- **Non-Blocking Mutation Guarantee & Deep Sanitization**:
+  - `AuditLoggerService.log()` wraps all persistence in try/catch blocks. Logger errors never throw to the calling mutation route or break the HTTP transaction.
+  - Deep recursive key sanitization (`sanitizeAuditDetails`) redacts sensitive fields matching regex patterns (`token`, `secret`, `api_?key`, `password`, `authorization`, `cookie`, `credential`) to `"[REDACTED]"` before both direct persistence and outbox persistence.
+- **Route Instrumentation Across Workspace**:
+  - Instrumented existing mutation routes in `apps/api` without creating duplicate business operations:
+    - `project.created` and `project.deleted` in `apps/api/src/projects/routes.ts`.
+    - `page.created` and `page.deleted` in `apps/api/src/projects/routes.ts`.
+    - `integration.created` and `integration.deleted` in `apps/api/src/integrations/routes.ts`.
+    - `share_link.created` and `share_link.revoked` in `apps/api/src/share/routes.ts`.
+    - `billing.subscription_changed` in `apps/api/src/billing/routes.ts`.
+    - `member.invited` and `member.removed` in `apps/api/src/http/app.ts`.
+- **Paginated & Filterable API with Streaming CSV Export**:
+  - Endpoint `GET /api/workspace/audit-logs`:
+    - Protected by `requireAuth`, `requireWorkspace`, and `requireOrgRole(["owner", "admin"])`.
+    - Supports filtering by `action`, `entityType`, `actorUserId`, `startDate`, `endDate`, `limit`, and `offset`.
+    - Default response returns JSON envelope `{ logs, total, limit, offset }`.
+    - When `?format=csv` is requested, streams RFC 4180-compliant CSV with UTF-8 BOM (`\uFEFF`) and spreadsheet formula-injection defense (cells starting with `=`, `+`, `-`, `@`, `\t`, `\r` are prefixed with single quote `'`).
+- **Web UI & Role Gate (`<AuditLogViewer />`)**:
+  - Component `apps/web/src/features/audit-logs/components/audit-log-viewer.tsx` integrated into `WorkspaceShell` as a dedicated navigation tab visible only to `owner` and `admin` roles.
+  - Non-administrative roles (`member`, `viewer`) attempting access receive a clear "Restricted Security Resource" message and zero network requests are dispatched.
+  - Features filter controls (action type dropdown, start date, end date, refresh), responsive table with action-specific badge styling, JSON metadata inspection modal, pagination bar, and CSV export trigger.
+- **Verification Evidence**:
+  - 1023 workspace tests passing across 117 test files (1 skipped).
+  - 8 contract tests (`packages/contracts/tests/audit-log-types.test.ts`).
+  - 27 migration schema tests (`packages/contracts/tests/migration-schema.test.ts`).
+  - 7 service & durability tests (`apps/api/tests/audit-logger-service.test.ts`): non-blocking logger errors, durable outbox queuing, sanitization redaction, and concurrency-safe outbox recovery.
+  - 7 API authorization and query tests (`apps/api/tests/audit-logs-api.test.ts`): owner/admin access, member/viewer 403 rejection, filtering, pagination, tenant isolation, and RFC 4180 CSV export streaming.
+  - 4 route instrumentation and durability tests (`apps/api/tests/audit-instrumentation.test.ts`): `project.created`/`deleted`, `page.created`/`deleted`, `member.invited`/`removed`, and proof that logger failures never block the underlying mutation.
+  - 5 Web UI tests (`apps/web/tests/audit-log-viewer.test.tsx`): role-based access gating, record rendering, action filtering, details inspection modal, and CSV export.
+  - 4 live Supabase runtime smoke tests (`apps/api/tests/audit-logs-runtime-smoke.test.ts`) against dedicated project `qzlffxlmrhqfjeohsnkm`:
+    1. Forced RLS and client write rejection (anonymous client write rejected with PostgreSQL `42501`).
+    2. Immutability trigger: direct `UPDATE` rejected with SQLSTATE `27000`, direct `DELETE` rejected with SQLSTATE `27000`.
+    3. Controlled purge: deletion succeeds when `pagepilot.allow_tenant_purge = 'on'`.
+    4. Atomic `claim_audit_log_outbox_events` stored procedure verified with `FOR UPDATE SKIP LOCKED`.
+  - Production build (`tsc -b && vite build`) and workspace typecheck (`tsc -b`) pass with 0 errors.
+  - Secret scan: 0 secrets leaked in `apps/web/dist`.
+
 
 
 

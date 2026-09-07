@@ -11,6 +11,7 @@ import { SupabaseIntegrationsStore } from "./integrations-store.js";
 import type { ProjectsStore } from "../projects/projects-store.js";
 import { SupabaseProjectsStore } from "../projects/projects-store.js";
 import { validateOutboundWebhookUrl } from "./destination-guard.js";
+import { AuditLoggerService, extractAuditContext } from "../audit-logs/audit-logger-service.js";
 
 import type { DnsResolver } from "@pagepilot/audit-engine";
 
@@ -32,6 +33,7 @@ export interface IntegrationsRouterOptions {
   getStore?: (req: Request) => IntegrationsStore;
   getProjectsStore?: (req: Request) => ProjectsStore;
   dnsResolver?: DnsResolver;
+  auditLogger?: AuditLoggerService;
 }
 
 export function createIntegrationsRouter(
@@ -170,6 +172,24 @@ export function createIntegrationsRouter(
           parseResult.data,
           scopeProjectId,
         );
+        if (options.auditLogger) {
+          const auditCtx = extractAuditContext(req);
+          await options.auditLogger.log({
+            organizationId: orgId,
+            actorUserId: auditCtx.actorUserId,
+            actorRole: auditCtx.actorRole,
+            action: "integration.created",
+            entityType: "integration",
+            entityId: integration.id,
+            details: {
+              provider: integration.provider,
+              name: integration.name,
+              isOrganizationWide: !scopeProjectId,
+            },
+            ipAddress: auditCtx.ipAddress,
+            userAgent: auditCtx.userAgent,
+          });
+        }
         res.status(201).json({ integration });
       } catch (err: any) {
         console.error("[integrations] create error:", err);
@@ -351,6 +371,21 @@ export function createIntegrationsRouter(
             "Integration not found.",
           );
           return;
+        }
+
+        if (options.auditLogger) {
+          const auditCtx = extractAuditContext(req);
+          await options.auditLogger.log({
+            organizationId: orgId,
+            actorUserId: auditCtx.actorUserId,
+            actorRole: auditCtx.actorRole,
+            action: "integration.deleted",
+            entityType: "integration",
+            entityId: integrationId,
+            details: { projectId },
+            ipAddress: auditCtx.ipAddress,
+            userAgent: auditCtx.userAgent,
+          });
         }
 
         res.status(200).json({

@@ -568,5 +568,53 @@ describe("Supabase Multi-Tenant SQL Migration Validation", () => {
     expect(billSql).toContain("CREATE OR REPLACE FUNCTION public.finalize_stripe_webhook_event");
     expect(billSql).toContain("CREATE OR REPLACE FUNCTION public.apply_stripe_subscription_update_atomic");
   });
+
+  it("defines tenant_audit_logs and tenant_audit_log_outbox with forced RLS, immutability trigger, and claim RPC", () => {
+    const auditSql = getMigrationSql("20260912120000_tenant_audit_logging.sql");
+
+    // Table creation
+    expect(auditSql).toContain("CREATE TABLE IF NOT EXISTS public.tenant_audit_logs");
+    expect(auditSql).toContain("CREATE TABLE IF NOT EXISTS public.tenant_audit_log_outbox");
+
+    // Foreign keys & cascades
+    expect(auditSql).toMatch(/organization_id\s+UUID\s+NOT\s+NULL\s+REFERENCES\s+public\.organizations\(id\)\s+ON\s+DELETE\s+CASCADE/i);
+
+    // Checks
+    expect(auditSql).toContain("CHECK (actor_role IS NULL OR actor_role IN ('owner', 'admin', 'member', 'viewer', 'system'))");
+    expect(auditSql).toContain("CHECK (status IN ('pending', 'processing', 'failed'))");
+
+    // Indexes
+    expect(auditSql).toContain("idx_tenant_audit_logs_org_created");
+    expect(auditSql).toContain("idx_tenant_audit_logs_org_action");
+    expect(auditSql).toContain("idx_tenant_audit_logs_org_entity");
+    expect(auditSql).toContain("idx_tenant_audit_log_outbox_pending");
+
+    // RLS enabled and forced
+    expect(auditSql).toContain("ALTER TABLE public.tenant_audit_logs ENABLE ROW LEVEL SECURITY;");
+    expect(auditSql).toContain("ALTER TABLE public.tenant_audit_logs FORCE ROW LEVEL SECURITY;");
+    expect(auditSql).toContain("ALTER TABLE public.tenant_audit_log_outbox ENABLE ROW LEVEL SECURITY;");
+    expect(auditSql).toContain("ALTER TABLE public.tenant_audit_log_outbox FORCE ROW LEVEL SECURITY;");
+
+    // SELECT policy for admin or owner only
+    expect(auditSql).toContain("tenant_audit_logs_select_policy");
+    expect(auditSql).toContain("public.is_org_admin_or_owner(organization_id)");
+
+    // Zero client write policies (no INSERT, UPDATE, or DELETE policies created)
+    expect(auditSql).not.toContain("CREATE POLICY tenant_audit_logs_insert");
+    expect(auditSql).not.toContain("CREATE POLICY tenant_audit_logs_update");
+    expect(auditSql).not.toContain("CREATE POLICY tenant_audit_logs_delete");
+    expect(auditSql).not.toContain("CREATE POLICY org_members_insert");
+    expect(auditSql).not.toContain("CREATE POLICY org_members_update");
+    expect(auditSql).not.toContain("CREATE POLICY org_members_delete");
+
+    // Database-level immutability trigger
+    expect(auditSql).toContain("CREATE OR REPLACE FUNCTION public.enforce_tenant_audit_logs_immutability");
+    expect(auditSql).toContain("trg_tenant_audit_logs_immutability");
+    expect(auditSql).toContain("pagepilot.allow_tenant_purge");
+
+    // Concurrency-safe claim RPC with FOR UPDATE SKIP LOCKED
+    expect(auditSql).toContain("CREATE OR REPLACE FUNCTION public.claim_audit_log_outbox_events");
+    expect(auditSql).toContain("FOR UPDATE SKIP LOCKED");
+  });
 });
 

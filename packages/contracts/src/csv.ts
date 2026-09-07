@@ -8,6 +8,7 @@ import type {
   WorkItemSourceType,
   WorkItemStatus,
 } from "./database-types.js";
+import type { TenantAuditLog } from "./audit-log-types.js";
 
 
 /**
@@ -433,6 +434,46 @@ export function exportAuditReportToCsv(
   const rows = extractAuditReportCsvRows(report, options);
   for (const row of rows) {
     csv += serializeAuditReportCsvRow(row);
+  }
+  return csv;
+}
+
+/**
+ * Header column definitions for Tenant Audit Log CSV exports.
+ */
+export const TENANT_AUDIT_LOGS_CSV_COLUMNS = [
+  "Log ID",
+  "Timestamp (UTC)",
+  "Action",
+  "Actor ID",
+  "Actor Role",
+  "Entity Type",
+  "Entity ID",
+  "IP Address",
+  "User Agent",
+  "Details",
+] as const;
+
+export function formatTenantAuditLogCsvRow(log: TenantAuditLog): string[] {
+  return [
+    log.id,
+    log.created_at,
+    log.action,
+    log.actor_user_id ?? "system",
+    log.actor_role ?? "system",
+    log.entity_type,
+    log.entity_id ?? "",
+    log.ip_address ?? "",
+    log.user_agent ?? "",
+    JSON.stringify(log.details),
+  ];
+}
+
+export function serializeTenantAuditLogsToCsv(logs: TenantAuditLog[]): string {
+  let csv = UTF8_BOM;
+  csv += serializeCsvRow([...TENANT_AUDIT_LOGS_CSV_COLUMNS]);
+  for (const log of logs) {
+    csv += serializeCsvRow(formatTenantAuditLogCsvRow(log));
   }
   return csv;
 }

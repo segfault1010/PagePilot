@@ -35,6 +35,7 @@ import { createPerformanceRouter } from "../performance/routes.js";
 import type { PerformanceStore } from "../performance/performance-store.js";
 import { createAccessibilityRouter } from "../accessibility/routes.js";
 import type { AccessibilityStore } from "../accessibility/accessibility-store.js";
+import { AuditLoggerService, extractAuditContext } from "../audit-logs/audit-logger-service.js";
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -66,6 +67,7 @@ export interface ProjectRoutesOptions {
   getAccessibilityStore?: (req: Request) => AccessibilityStore;
   dnsResolver?: DnsResolver;
   analyzeUrl?: (url: string) => Promise<AnalysisOutcome>;
+  auditLogger?: AuditLoggerService;
 }
 
 export function createProjectsRouter(options: ProjectRoutesOptions = {}): Router {
@@ -116,6 +118,20 @@ export function createProjectsRouter(options: ProjectRoutesOptions = {}): Router
       try {
         const store = getStore(req);
         const project = await store.createProject(orgId, userId, parseResult.data);
+        if (options.auditLogger) {
+          const auditCtx = extractAuditContext(req);
+          await options.auditLogger.log({
+            organizationId: orgId,
+            actorUserId: auditCtx.actorUserId,
+            actorRole: auditCtx.actorRole,
+            action: "project.created",
+            entityType: "project",
+            entityId: project.id,
+            details: { name: project.name, domain: project.domain },
+            ipAddress: auditCtx.ipAddress,
+            userAgent: auditCtx.userAgent,
+          });
+        }
         res.status(201).json({ project });
       } catch (err: any) {
         console.error("[projects] create error:", err);
@@ -253,6 +269,20 @@ export function createProjectsRouter(options: ProjectRoutesOptions = {}): Router
           sendError(res, 404, API_ERROR_CODES.notFound, "Project not found.");
           return;
         }
+        if (options.auditLogger) {
+          const auditCtx = extractAuditContext(req);
+          await options.auditLogger.log({
+            organizationId: orgId,
+            actorUserId: auditCtx.actorUserId,
+            actorRole: auditCtx.actorRole,
+            action: "project.deleted",
+            entityType: "project",
+            entityId: projectId,
+            details: {},
+            ipAddress: auditCtx.ipAddress,
+            userAgent: auditCtx.userAgent,
+          });
+        }
         res.status(200).json({
           success: true,
           deletedProjectId: projectId,
@@ -313,6 +343,20 @@ export function createProjectsRouter(options: ProjectRoutesOptions = {}): Router
           userId,
           parseResult.data,
         );
+        if (options.auditLogger) {
+          const auditCtx = extractAuditContext(req);
+          await options.auditLogger.log({
+            organizationId: orgId,
+            actorUserId: auditCtx.actorUserId,
+            actorRole: auditCtx.actorRole,
+            action: "page.created",
+            entityType: "monitored_page",
+            entityId: page.id,
+            details: { projectId, canonicalUrl: page.canonicalUrl, cadence: page.cadence },
+            ipAddress: auditCtx.ipAddress,
+            userAgent: auditCtx.userAgent,
+          });
+        }
         res.status(201).json({ page });
       } catch (err: any) {
         if (err instanceof DuplicateResourceError) {
@@ -531,6 +575,20 @@ export function createProjectsRouter(options: ProjectRoutesOptions = {}): Router
           );
           return;
         }
+        if (options.auditLogger) {
+          const auditCtx = extractAuditContext(req);
+          await options.auditLogger.log({
+            organizationId: orgId,
+            actorUserId: auditCtx.actorUserId,
+            actorRole: auditCtx.actorRole,
+            action: "page.deleted",
+            entityType: "monitored_page",
+            entityId: pageId,
+            details: { projectId },
+            ipAddress: auditCtx.ipAddress,
+            userAgent: auditCtx.userAgent,
+          });
+        }
         res.status(200).json({
           success: true,
           deletedPageId: pageId,
@@ -580,6 +638,7 @@ export function createProjectsRouter(options: ProjectRoutesOptions = {}): Router
       getStore: options.getIntegrationsStore,
       getProjectsStore: getStore,
       dnsResolver: options.dnsResolver,
+      auditLogger: options.auditLogger,
     }),
   );
 
@@ -592,6 +651,7 @@ export function createProjectsRouter(options: ProjectRoutesOptions = {}): Router
       getProjectsStore: getStore,
       getAuditStore: options.getAuditStore,
       getShareStore: options.getShareStore,
+      auditLogger: options.auditLogger,
     }),
   );
 

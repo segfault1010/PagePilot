@@ -13,6 +13,7 @@ import { SupabaseAuditPersistenceStore } from "../audits/audit-store.js";
 import type { AuditPersistenceStore } from "../audits/audit-store.js";
 import { SupabaseSharePersistenceStore } from "./share-store.js";
 import type { SharePersistenceStore } from "./share-store.js";
+import { AuditLoggerService, extractAuditContext } from "../audit-logs/audit-logger-service.js";
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -46,6 +47,7 @@ export interface ShareRoutesOptions {
   getProjectsStore?: (req: Request) => ProjectsStore;
   getAuditStore?: (req: Request) => AuditPersistenceStore;
   getShareStore?: (req: Request) => SharePersistenceStore;
+  auditLogger?: AuditLoggerService;
 }
 
 function sendError(
@@ -160,6 +162,21 @@ export function createShareRouter(options: ShareRoutesOptions = {}): Router {
           },
         );
 
+        if (options.auditLogger) {
+          const auditCtx = extractAuditContext(req);
+          await options.auditLogger.log({
+            organizationId: orgId,
+            actorUserId: auditCtx.actorUserId,
+            actorRole: auditCtx.actorRole,
+            action: "share_link.created",
+            entityType: "share_link",
+            entityId: created.id,
+            details: { projectId, pageId, auditRunId, expiresAt: created.expiresAt ?? null },
+            ipAddress: auditCtx.ipAddress,
+            userAgent: auditCtx.userAgent,
+          });
+        }
+
         const responsePayload = {
           shareLink: {
             id: created.id,
@@ -270,6 +287,21 @@ export function createShareRouter(options: ShareRoutesOptions = {}): Router {
         if (!revoked) {
           sendError(res, 404, API_ERROR_CODES.notFound, "Share link not found.");
           return;
+        }
+
+        if (options.auditLogger) {
+          const auditCtx = extractAuditContext(req);
+          await options.auditLogger.log({
+            organizationId: orgId,
+            actorUserId: auditCtx.actorUserId,
+            actorRole: auditCtx.actorRole,
+            action: "share_link.revoked",
+            entityType: "share_link",
+            entityId: shareId,
+            details: { projectId },
+            ipAddress: auditCtx.ipAddress,
+            userAgent: auditCtx.userAgent,
+          });
         }
 
         res.status(200).json({

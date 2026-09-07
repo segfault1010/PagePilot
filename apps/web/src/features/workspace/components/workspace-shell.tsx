@@ -41,6 +41,7 @@ import { WorkItemsBacklog } from "../../work-items/components/work-items-backlog
 import { IntegrationsManager } from "../../integrations/components/integrations-manager";
 import { BillingSettingsCard } from "../../billing/components/billing-settings-card";
 import { QuotaLimitModal } from "../../billing/components/quota-limit-modal";
+import { AuditLogViewer } from "../../audit-logs/components/audit-log-viewer";
 
 const PAGE_SIZE = 10;
 
@@ -54,7 +55,7 @@ export function WorkspaceShell({ onSwitchToOneOffAudit }: WorkspaceShellProps) {
   const orgName = workspace?.organization.name || "Workspace";
 
   // Navigation tab state
-  const [navSection, setNavSection] = useState<"projects" | "work" | "integrations" | "billing">("projects");
+  const [navSection, setNavSection] = useState<"projects" | "work" | "integrations" | "billing" | "audit-logs">("projects");
   const [quotaModal, setQuotaModal] = useState<{
     isOpen: boolean;
     type: "pages" | "audits";
@@ -489,6 +490,23 @@ export function WorkspaceShell({ onSwitchToOneOffAudit }: WorkspaceShellProps) {
               >
                 Billing & Plans
               </button>
+              {(role === "owner" || role === "admin") && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNavSection("audit-logs");
+                    setActiveReport(null);
+                    setActiveComparison(null);
+                  }}
+                  className={`rounded-md px-3 py-1.5 font-medium transition ${
+                    navSection === "audit-logs"
+                      ? "bg-neutral-900 text-neutral-100"
+                      : "text-neutral-400 hover:text-neutral-200"
+                  }`}
+                >
+                  Audit Logs
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onSwitchToOneOffAudit}
@@ -538,7 +556,9 @@ export function WorkspaceShell({ onSwitchToOneOffAudit }: WorkspaceShellProps) {
         )}
 
         {/* View Routing */}
-        {navSection === "billing" ? (
+        {navSection === "audit-logs" ? (
+          <AuditLogViewer userRole={role} />
+        ) : navSection === "billing" ? (
           <BillingSettingsCard userRole={role} />
         ) : navSection === "integrations" ? (
           selectedProject || projects.length > 0 ? (

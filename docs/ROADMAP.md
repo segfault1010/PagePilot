@@ -343,7 +343,7 @@ This roadmap defines the evolution of PagePilot from a single-project MVP into a
 - **Dependencies:** Milestone 3, Milestone 4.
 - **Tasks:**
   - **Task 7.1 — Commercial Controls, Stripe Billing & Server-Enforced Plan Limits:** `Complete & Verified`
-    - Bounded tiers (`free`, `pro`, `team`, `enterprise`) with explicit limits for active monitored pages (1, 10, 50, 250) and monthly audits (10, 100, 500, 2,500).
+    - Bounded tiers (`free`, `pro`, `team`, `enterprise`) with approved limits for active monitored pages (`free`: 1, `pro`: 5, `team`: 25, `enterprise`: custom) and monthly audits (`free`: 10, `pro`: 100, `team`: 500, `enterprise`: custom).
     - Race-safe atomic monitored-page quota enforcement via PostgreSQL stored procedure `create_monitored_page_atomic` (`FOR UPDATE` locking on subscription).
     - Race-safe atomic monthly audit quota reservation via stored procedure `create_audit_run_atomic` with replay idempotency (replays consume 0 quota).
     - Downstream analysis failure retention: reservations are kept on downstream audit failure, preventing unmetered retry abuse.
@@ -353,8 +353,19 @@ This roadmap defines the evolution of PagePilot from a single-project MVP into a
     - Non-destructive downgrade auto-pausing: excess active pages are paused (`is_active = false`) without deleting records or historical reports.
     - Stripe Checkout & Customer Portal integration with deterministic mock and real providers with role-based authorization gating (`owner` and `admin` only).
     - Billing Settings UI (`<BillingSettingsCard />`) and global quota modal (`<QuotaLimitModal />`) for HTTP 402 recovery.
-    - Verified with 986 tests passing across 111 test files (1 skipped), live Supabase migration and RLS verification, concurrency tests, crash-safe webhook tests, static audit invariance, and client secret scan.
-  - **Task 7.2 — Tenant Audit Logging & Security Operations:** `Planned`
+    - Verified with 987 tests passing across 111 test files (1 skipped), live Supabase migration, live RPC concurrency verification, and RLS verification, deterministic Stripe webhook integration tests (no unperformed live Stripe CLI claimed), static audit invariance, and client secret scan.
+  - **Task 7.2 — Tenant Audit Logging & Security Operations:** `Complete & Verified`
+    - Append-only immutable ledger: `public.tenant_audit_logs` with forced RLS and database engine-level trigger `trg_tenant_audit_logs_immutability` blocking UPDATE and DELETE with SQLSTATE `27000`.
+    - Controlled tenant purge: DELETE is permitted strictly when running within an authorized purge transaction where `current_setting('pagepilot.allow_tenant_purge', true) = 'on'` (for Task 7.3 workspace cascade deletion).
+    - Zero client write policies: all client write operations (`INSERT`, `UPDATE`, `DELETE`) are withheld; all writes executed server-side via service role.
+    - Durable outbox: failed primary log writes are durably queued into `public.tenant_audit_log_outbox`.
+    - Concurrency-safe claim RPC: `public.claim_audit_log_outbox_events` with `FOR UPDATE SKIP LOCKED` eliminates duplicate worker processing.
+    - Non-blocking mutation guarantee: logger failures never block or fail underlying user mutations.
+    - Deep secret sanitization: recursive redaction of credentials, API keys, webhook secrets, tokens, and passwords before direct and outbox persistence.
+    - Instrumentation across workspace: `project.created`/`deleted`, `page.created`/`deleted`, `integration.created`/`deleted`, `share_link.created`/`revoked`, `billing.subscription_changed`, `member.invited`/`removed`.
+    - Filterable and paginated API: `GET /api/workspace/audit-logs` with streaming RFC 4180 CSV export (UTF-8 BOM, formula injection defense).
+    - Web UI: `<AuditLogViewer />` in workspace settings with action filter, date range, table, JSON details inspector modal, and role-based gating (`owner`/`admin`).
+    - Verified with 1023 tests passing across 117 test files (1 skipped), live Supabase migration and RLS verification, live immutability trigger tests, live purge verification, live atomic claim RPC smoke, and production build verification.
   - **Task 7.3 — Workspace Data Export & Compliance (GDPR Deletion):** `Planned`
   - **Task 7.4 — Programmatic API Keys & Usage Governance:** `Planned`
   - **Task 7.5 — SAML / SSO Assessment & Enterprise Readiness:** `Planned`

@@ -15,3 +15,4 @@ export * from "./performance-types.js";
 export * from "./accessibility-types.js";
 export * from "./billing-types.js";
 export * from "./feature-flags.js";
+export * from "./audit-log-types.js";

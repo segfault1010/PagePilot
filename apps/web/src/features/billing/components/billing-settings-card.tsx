@@ -100,8 +100,9 @@ export function BillingSettingsCard({ userRole = "owner" }: BillingSettingsCardP
   if (!overview) return null;
 
   const { subscription, limits, usage, isPastDue, isGracePeriodActive, daysRemainingInGracePeriod } = overview;
-  const pagePct = Math.min(100, Math.round((usage.activePagesCount / limits.maxMonitoredPages) * 100));
-  const auditPct = Math.min(100, Math.round((usage.monthlyAuditRunsCount / limits.monthlyAuditRunsQuota) * 100));
+  const isEnterprise = subscription.planId === "enterprise";
+  const pagePct = isEnterprise ? 0 : Math.min(100, Math.round((usage.activePagesCount / limits.maxMonitoredPages) * 100));
+  const auditPct = isEnterprise ? 0 : Math.min(100, Math.round((usage.monthlyAuditRunsCount / limits.monthlyAuditRunsQuota) * 100));
 
   const periodEndFormatted = new Date(usage.periodEnd).toLocaleDateString(undefined, {
     month: "short",
@@ -191,7 +192,7 @@ export function BillingSettingsCard({ userRole = "owner" }: BillingSettingsCardP
           <div className="flex justify-between items-center mb-2">
             <span className="text-sm font-medium text-slate-300">Monitored Pages</span>
             <span className="text-xs font-semibold text-slate-400" data-testid="pages-count-text">
-              {usage.activePagesCount} / {limits.maxMonitoredPages} active
+              {isEnterprise ? `${usage.activePagesCount} active (Custom)` : `${usage.activePagesCount} / ${limits.maxMonitoredPages} active`}
             </span>
           </div>
           <div className="w-full bg-slate-800 rounded-full h-2.5 overflow-hidden">
@@ -199,7 +200,7 @@ export function BillingSettingsCard({ userRole = "owner" }: BillingSettingsCardP
               className={`h-2.5 rounded-full transition-all duration-300 ${
                 pagePct >= 100 ? "bg-red-500" : pagePct >= 80 ? "bg-amber-500" : "bg-indigo-500"
               }`}
-              style={{ width: `${pagePct}%` }}
+              style={{ width: `${isEnterprise ? 100 : pagePct}%` }}
               role="progressbar"
               aria-valuenow={usage.activePagesCount}
               aria-valuemin={0}
@@ -207,7 +208,9 @@ export function BillingSettingsCard({ userRole = "owner" }: BillingSettingsCardP
             />
           </div>
           <p className="text-xs text-slate-500 mt-2">
-            {limits.maxMonitoredPages - usage.activePagesCount > 0
+            {isEnterprise
+              ? "Custom page capacity defined in your enterprise agreement."
+              : limits.maxMonitoredPages - usage.activePagesCount > 0
               ? `${limits.maxMonitoredPages - usage.activePagesCount} page slots remaining on your plan.`
               : "Plan limit reached. Upgrade to monitor additional pages."}
           </p>
@@ -218,7 +221,7 @@ export function BillingSettingsCard({ userRole = "owner" }: BillingSettingsCardP
           <div className="flex justify-between items-center mb-2">
             <span className="text-sm font-medium text-slate-300">Monthly Audit Runs</span>
             <span className="text-xs font-semibold text-slate-400" data-testid="audits-count-text">
-              {usage.monthlyAuditRunsCount} / {limits.monthlyAuditRunsQuota} runs
+              {isEnterprise ? `${usage.monthlyAuditRunsCount} runs (Custom)` : `${usage.monthlyAuditRunsCount} / ${limits.monthlyAuditRunsQuota} runs`}
             </span>
           </div>
           <div className="w-full bg-slate-800 rounded-full h-2.5 overflow-hidden">
@@ -226,7 +229,7 @@ export function BillingSettingsCard({ userRole = "owner" }: BillingSettingsCardP
               className={`h-2.5 rounded-full transition-all duration-300 ${
                 auditPct >= 100 ? "bg-red-500" : auditPct >= 80 ? "bg-amber-500" : "bg-indigo-500"
               }`}
-              style={{ width: `${auditPct}%` }}
+              style={{ width: `${isEnterprise ? 100 : auditPct}%` }}
               role="progressbar"
               aria-valuenow={usage.monthlyAuditRunsCount}
               aria-valuemin={0}
@@ -234,7 +237,9 @@ export function BillingSettingsCard({ userRole = "owner" }: BillingSettingsCardP
             />
           </div>
           <p className="text-xs text-slate-500 mt-2">
-            {limits.monthlyAuditRunsQuota - usage.monthlyAuditRunsCount > 0
+            {isEnterprise
+              ? "Custom monthly audit quota defined in your enterprise agreement."
+              : limits.monthlyAuditRunsQuota - usage.monthlyAuditRunsCount > 0
               ? `${limits.monthlyAuditRunsQuota - usage.monthlyAuditRunsCount} audits remaining this billing period.`
               : "Monthly quota exhausted. Upgrade for additional capacity."}
           </p>
@@ -242,12 +247,12 @@ export function BillingSettingsCard({ userRole = "owner" }: BillingSettingsCardP
       </div>
 
       {/* Plan Comparison / Upgrade Grid (if not enterprise) */}
-      {subscription.planId !== "team" && subscription.planId !== "enterprise" && canManageBilling && (
+      {subscription.planId !== "enterprise" && canManageBilling && (
         <div className="p-6 border-t border-slate-800/60 bg-slate-950/30">
           <h3 className="text-sm font-semibold text-slate-200 uppercase tracking-wider mb-4">
             Available Plan Upgrades
           </h3>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {subscription.planId === "free" && (
               <div className="p-4 rounded-lg border border-slate-800 bg-slate-900/60 flex flex-col justify-between">
                 <div>
@@ -271,25 +276,45 @@ export function BillingSettingsCard({ userRole = "owner" }: BillingSettingsCardP
               </div>
             )}
 
+            {subscription.planId !== "team" && (
+              <div className="p-4 rounded-lg border border-slate-800 bg-slate-900/60 flex flex-col justify-between">
+                <div>
+                  <div className="flex justify-between items-baseline mb-1">
+                    <h4 className="font-bold text-slate-100">Team Plan</h4>
+                    <span className="text-xs text-slate-400 font-semibold">$99 / mo</span>
+                  </div>
+                  <p className="text-xs text-slate-400 mb-3">
+                    25 monitored pages, 500 monthly audits, unlimited team members, 1-year history.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  data-testid="upgrade-team-card-btn"
+                  onClick={() => handleUpgrade("team")}
+                  disabled={actionLoading === "team"}
+                  className="w-full py-2 bg-indigo-600/90 hover:bg-indigo-600 text-white text-xs font-semibold rounded-md transition-colors"
+                >
+                  {actionLoading === "team" ? "Redirecting..." : "Select Team Plan"}
+                </button>
+              </div>
+            )}
+
             <div className="p-4 rounded-lg border border-slate-800 bg-slate-900/60 flex flex-col justify-between">
               <div>
                 <div className="flex justify-between items-baseline mb-1">
-                  <h4 className="font-bold text-slate-100">Team Plan</h4>
-                  <span className="text-xs text-slate-400 font-semibold">$99 / mo</span>
+                  <h4 className="font-bold text-slate-100">Enterprise</h4>
+                  <span className="text-xs text-indigo-400 font-semibold">Custom</span>
                 </div>
                 <p className="text-xs text-slate-400 mb-3">
-                  25 monitored pages, 500 monthly audits, unlimited team members, 1-year history.
+                  Custom pages, custom monthly audits, dedicated support, custom data retention.
                 </p>
               </div>
-              <button
-                type="button"
-                data-testid="upgrade-team-card-btn"
-                onClick={() => handleUpgrade("team")}
-                disabled={actionLoading === "team"}
-                className="w-full py-2 bg-indigo-600/90 hover:bg-indigo-600 text-white text-xs font-semibold rounded-md transition-colors"
+              <a
+                href="mailto:sales@pagepilot.dev?subject=PagePilot%20Enterprise%20Inquiry"
+                className="w-full py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-md transition-colors text-center block"
               >
-                {actionLoading === "team" ? "Redirecting..." : "Select Team Plan"}
-              </button>
+                Contact Sales
+              </a>
             </div>
           </div>
         </div>

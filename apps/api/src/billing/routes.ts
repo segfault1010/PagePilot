@@ -8,16 +8,15 @@ import {
 import { requireAuth, requireOrgRole, requireWorkspace } from "../auth/middleware.js";
 import type { BillingStore } from "./billing-store.js";
 import { SupabaseBillingStore } from "./supabase-billing-store.js";
+import { MockBillingProvider, StripeBillingProvider } from "./stripe-provider.js";
 import type { BillingProvider } from "./stripe-provider.js";
-import {
-  MockBillingProvider,
-  StripeBillingProvider,
-} from "./stripe-provider.js";
+import type { AuditLoggerService } from "../audit-logs/audit-logger-service.js";
 
 export interface BillingRoutesOptions {
   getBillingStore?: (req: Request) => BillingStore;
   billingProvider?: BillingProvider;
   stripeWebhookSecret?: string;
+  auditLogger?: AuditLoggerService;
 }
 
 export function createBillingRouter(options: BillingRoutesOptions = {}): Router {
@@ -271,6 +270,30 @@ export function createStripeWebhookHandler(
       // 5. Finalize status strictly after successful mutation
       const finalStatus = mutationResult.status === "ignored" ? "ignored" : "processed";
       await store.finalizeWebhookEvent(event.id, finalStatus);
+
+      if (options.auditLogger && mutationResult.status !== "ignored") {
+        const orgId = (event.data?.object?.metadata?.organizationId ||
+          event.data?.object?.client_reference_id ||
+          event.organizationId ||
+          "") as string;
+        if (orgId) {
+          await options.auditLogger.log({
+            organizationId: orgId,
+            actorUserId: null,
+            actorRole: "system",
+            action: "billing.subscription_changed",
+            entityType: "subscription",
+            entityId: event.data?.object?.id || event.id,
+            details: {
+              eventType: event.type,
+              planId: mutationResult.planId ?? null,
+              status: finalStatus,
+            },
+            ipAddress: req.ip || null,
+            userAgent: (req.headers["user-agent"] as string) || "Stripe-Webhook",
+          });
+        }
+      }
 
       res.status(200).json({ received: true, action: finalStatus });
     } catch (procErr: any) {

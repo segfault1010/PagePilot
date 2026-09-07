@@ -157,6 +157,157 @@ describe("Milestone 7 — Task 7.1: Commercial Controls & Billing Live Runtime S
     await adminClient.from("stripe_webhook_events").delete().eq("stripe_event_id", uniqueEventId);
   });
 
+  it("verifies live Supabase concurrency and quota enforcement against deployed atomic RPCs", async () => {
+    if (!supabaseUrl || !serviceKey) {
+      console.warn("Skipping live Supabase concurrency smoke: credentials missing.");
+      return;
+    }
+
+    const adminClient = createClient(supabaseUrl, serviceKey);
+
+    // 1. Provision isolated smoke test organization and project
+    const { data: testOrg, error: orgErr } = await adminClient
+      .from("organizations")
+      .insert({
+        name: `Live Concurrency Smoke ${Date.now()}`,
+        slug: `smoke-${Date.now()}`,
+      })
+      .select()
+      .single();
+    expect(orgErr).toBeNull();
+    expect(testOrg?.id).toBeDefined();
+
+    const { data: testProject, error: projErr } = await adminClient
+      .from("projects")
+      .insert({
+        organization_id: testOrg.id,
+        name: "Concurrency Smoke Project",
+        domain: "smoke-test.example.com",
+      })
+      .select()
+      .single();
+    expect(projErr).toBeNull();
+    expect(testProject?.id).toBeDefined();
+
+    try {
+      // 2. Concurrent Page Creation at 1-page limit: exactly 1 must succeed
+      const pageAttempts = 5;
+      const pagePromises = Array.from({ length: pageAttempts }, (_, i) =>
+        adminClient.rpc("create_monitored_page_atomic", {
+          p_org_id: testOrg.id,
+          p_project_id: testProject.id,
+          p_canonical_url: `https://smoke-test.example.com/landing-${i}-${Date.now()}`,
+          p_name: `Page ${i}`,
+          p_cadence: "weekly",
+          p_tags: ["smoke", "concurrency"],
+          p_page_limit: 1, // Free plan limit: 1 page
+        })
+      );
+
+      const pageResults = await Promise.allSettled(pagePromises);
+      const pageSuccesses = pageResults.filter(
+        (r): r is PromiseFulfilledResult<any> => r.status === "fulfilled" && !r.value.error
+      );
+      const pageFailures = pageResults.filter(
+        (r) =>
+          r.status === "rejected" ||
+          (r.status === "fulfilled" &&
+            (r.value.error?.message?.includes("PLAN_PAGE_LIMIT_EXCEEDED") ||
+              r.value.error?.code === "P0402"))
+      );
+
+      expect(pageSuccesses).toHaveLength(1);
+      expect(pageFailures).toHaveLength(4);
+
+      const createdPage = pageSuccesses[0].value.data;
+      expect(createdPage?.id).toBeDefined();
+
+      // Verify in DB that only 1 page exists
+      const { data: activePagesInDb } = await adminClient
+        .from("monitored_pages")
+        .select("id")
+        .eq("organization_id", testOrg.id);
+      expect(activePagesInDb).toHaveLength(1);
+
+      // 3. Concurrent Audit Creation with 1 remaining quota slot: exactly 1 must succeed
+      const auditAttempts = 5;
+      const auditPromises = Array.from({ length: auditAttempts }, (_, i) =>
+        adminClient.rpc("create_audit_run_atomic", {
+          p_org_id: testOrg.id,
+          p_project_id: testProject.id,
+          p_page_id: createdPage.id,
+          p_user_id: null,
+          p_target_url: createdPage.canonical_url,
+          p_idempotency_key: `smoke_run_${i}_${Date.now()}`,
+          p_monthly_quota: 1, // Only 1 slot allowed
+          p_model_version: "gemini-3.6-flash",
+          p_check_version: "1.0.0",
+          p_prompt_version: "1.0.0",
+          p_scoring_version: "1.0.0",
+        })
+      );
+
+      const auditResults = await Promise.allSettled(auditPromises);
+      const auditSuccesses = auditResults.filter(
+        (r): r is PromiseFulfilledResult<any> => r.status === "fulfilled" && !r.value.error
+      );
+      const auditFailures = auditResults.filter(
+        (r) =>
+          r.status === "rejected" ||
+          (r.status === "fulfilled" &&
+            (r.value.error?.message?.includes("PLAN_AUDIT_QUOTA_EXCEEDED") ||
+              r.value.error?.code === "P0402"))
+      );
+
+      expect(auditSuccesses).toHaveLength(1);
+      expect(auditFailures).toHaveLength(4);
+
+      const createdRun = auditSuccesses[0].value.data;
+      expect(createdRun?.run?.id).toBeDefined();
+      expect(createdRun?.is_existing).toBe(false);
+
+      // Verify usage record in DB has quantity = 1
+      const { data: usageRecord } = await adminClient
+        .from("usage_records")
+        .select("quantity")
+        .eq("organization_id", testOrg.id)
+        .eq("metric", "audit_runs")
+        .single();
+      expect(usageRecord?.quantity).toBe(1);
+
+      // 4. Idempotent replay consumes ZERO additional quota
+      const { data: replayData, error: replayErr } = await adminClient.rpc("create_audit_run_atomic", {
+        p_org_id: testOrg.id,
+        p_project_id: testProject.id,
+        p_page_id: createdPage.id,
+        p_user_id: null,
+        p_target_url: createdPage.canonical_url,
+        p_idempotency_key: createdRun.run.idempotency_key, // Replay with the same key
+        p_monthly_quota: 1, // Quota is already full (1/1)
+        p_model_version: "gemini-3.6-flash",
+        p_check_version: "1.0.0",
+        p_prompt_version: "1.0.0",
+        p_scoring_version: "1.0.0",
+      });
+
+      expect(replayErr).toBeNull();
+      expect(replayData?.is_existing).toBe(true);
+      expect(replayData?.run?.id).toBe(createdRun.run.id);
+
+      // Verify usage record STILL has quantity = 1 (zero consumption on replay)
+      const { data: usageAfterReplay } = await adminClient
+        .from("usage_records")
+        .select("quantity")
+        .eq("organization_id", testOrg.id)
+        .eq("metric", "audit_runs")
+        .single();
+      expect(usageAfterReplay?.quantity).toBe(1);
+    } finally {
+      // Clean up test organization (cascades to projects, pages, runs, usage)
+      await adminClient.from("organizations").delete().eq("id", testOrg.id);
+    }
+  });
+
   it("scans client web source files and builds to verify no server billing secrets leak", () => {
     const webSrcDir = join(ROOT, "apps/web/src");
     expect(existsSync(webSrcDir)).toBe(true);

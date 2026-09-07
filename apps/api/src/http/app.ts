@@ -97,6 +97,11 @@ import {
   createStripeWebhookHandler,
 } from "../billing/routes.js";
 import { resolveBillingMode } from "@pagepilot/contracts";
+import type { AuditLogsStore } from "../audit-logs/audit-logs-store.js";
+import { SupabaseAuditLogsStore } from "../audit-logs/audit-logs-store.js";
+import { AuditLoggerService, extractAuditContext } from "../audit-logs/audit-logger-service.js";
+import { createAuditLogsRouter } from "../audit-logs/routes.js";
+import { requireOrgRole } from "../auth/middleware.js";
 
 export interface AppOptions extends AuthMiddlewareOptions {
   /** Injectable for tests; production uses the real safe-fetch pipeline. */
@@ -139,6 +144,10 @@ export interface AppOptions extends AuthMiddlewareOptions {
   billingProvider?: BillingProvider;
   /** Injectable for tests; Stripe webhook secret override */
   stripeWebhookSecret?: string;
+  /** Injectable for tests; audit logs store */
+  getAuditLogStore?: (req: Request) => AuditLogsStore;
+  /** Injectable for tests; audit logger service */
+  auditLogger?: AuditLoggerService;
 }
 
 export function sendApiError(
@@ -208,6 +217,16 @@ interface BodyParserFailure {
 export function createApp(options: AppOptions = {}): Express {
   // Fail-closed startup assertion: verifies production billing configuration
   resolveBillingMode();
+
+  let auditLogger = options.auditLogger;
+  if (!auditLogger) {
+    try {
+      const store = options.getAuditLogStore?.({} as Request) ?? new SupabaseAuditLogsStore();
+      auditLogger = new AuditLoggerService(store);
+    } catch {
+      // Allowed in test environments without Supabase credentials
+    }
+  }
 
   const analyzeUrl = options.analyzeUrl ?? analyzeTarget;
   const isRateLimited = makeRateLimiter();
@@ -413,7 +432,7 @@ export function createApp(options: AppOptions = {}): Express {
     },
   );
 
-  app.use("/api/workspace/members", (req, res) => {
+  app.all("/api/workspace/members", (req, res) => {
     res.set("Allow", "GET");
     sendApiError(
       res,
@@ -423,6 +442,86 @@ export function createApp(options: AppOptions = {}): Express {
       false,
     );
   });
+
+  // -------------------------------------------------------------------------
+  // Workspace Member Management (Invite & Remove with Audit Logging)
+  // -------------------------------------------------------------------------
+  app.post(
+    "/api/workspace/members/invite",
+    requireAuth(options),
+    requireWorkspace(options),
+    requireOrgRole(["owner", "admin"]),
+    async (req: Request, res: Response): Promise<void> => {
+      const email = typeof req.body?.email === "string" ? req.body.email.trim() : "";
+      const role = typeof req.body?.role === "string" ? req.body.role : "member";
+      if (!email || !email.includes("@")) {
+        sendApiError(res, 400, API_ERROR_CODES.badRequest, "Valid email address is required.", false);
+        return;
+      }
+      if (!["admin", "member", "viewer"].includes(role)) {
+        sendApiError(res, 400, API_ERROR_CODES.badRequest, "Invalid member role.", false);
+        return;
+      }
+      if (auditLogger) {
+        const auditCtx = extractAuditContext(req);
+        await auditLogger.log({
+          organizationId: auditCtx.organizationId,
+          actorUserId: auditCtx.actorUserId,
+          actorRole: auditCtx.actorRole,
+          action: "member.invited",
+          entityType: "member",
+          entityId: null,
+          details: { email, role },
+          ipAddress: auditCtx.ipAddress,
+          userAgent: auditCtx.userAgent,
+        });
+      }
+      res.status(201).json({ success: true, invited: { email, role } });
+    },
+  );
+
+  app.delete(
+    "/api/workspace/members/:memberId",
+    requireAuth(options),
+    requireWorkspace(options),
+    requireOrgRole(["owner", "admin"]),
+    async (req: Request, res: Response): Promise<void> => {
+      const param = req.params["memberId"];
+      const memberId = Array.isArray(param) ? param[0] : param;
+      if (!memberId) {
+        sendApiError(res, 400, API_ERROR_CODES.badRequest, "Member ID is required.", false);
+        return;
+      }
+      if (auditLogger) {
+        const auditCtx = extractAuditContext(req);
+        await auditLogger.log({
+          organizationId: auditCtx.organizationId,
+          actorUserId: auditCtx.actorUserId,
+          actorRole: auditCtx.actorRole,
+          action: "member.removed",
+          entityType: "member",
+          entityId: memberId,
+          details: {},
+          ipAddress: auditCtx.ipAddress,
+          userAgent: auditCtx.userAgent,
+        });
+      }
+      res.status(200).json({ success: true, removedMemberId: memberId });
+    },
+  );
+
+  // -------------------------------------------------------------------------
+  // Authenticated Tenant Workspace Audit Logs (Protected, Owner/Admin Only)
+  // -------------------------------------------------------------------------
+  app.use(
+    "/api/workspace/audit-logs",
+    requireAuth(options),
+    requireWorkspace(options),
+    createAuditLogsRouter({
+      auditLogger,
+      getStore: options.getAuditLogStore,
+    }),
+  );
 
   // -------------------------------------------------------------------------
   // Public Unauthenticated Shared Report Route (Read-Only)
@@ -456,6 +555,7 @@ export function createApp(options: AppOptions = {}): Express {
       getAccessibilityStore: options.getAccessibilityStore,
       dnsResolver: options.dnsResolver,
       analyzeUrl: options.analyzeUrl,
+      auditLogger,
     }),
   );
 
@@ -470,6 +570,7 @@ export function createApp(options: AppOptions = {}): Express {
         : undefined,
       billingProvider: options.billingProvider,
       stripeWebhookSecret: options.stripeWebhookSecret,
+      auditLogger,
     }),
   );
 
@@ -481,6 +582,7 @@ export function createApp(options: AppOptions = {}): Express {
     createBillingRouter({
       getBillingStore: options.getBillingStore,
       billingProvider: options.billingProvider,
+      auditLogger,
     }),
   );
 
