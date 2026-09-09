@@ -16,7 +16,7 @@ import {
 import type { TenantAuditLog } from "../src/index.js";
 
 describe("Tenant Audit Log Contracts & Types", () => {
-  it("defines all 13 required audit actions in taxonomy", () => {
+  it("defines all 15 required audit actions in taxonomy", () => {
     expect(AUDIT_LOG_ACTIONS).toEqual([
       "member.invited",
       "member.removed",
@@ -31,6 +31,8 @@ describe("Tenant Audit Log Contracts & Types", () => {
       "api_key.created",
       "api_key.revoked",
       "billing.subscription_changed",
+      "workspace.exported",
+      "workspace.deletion_requested",
     ]);
 
     for (const action of AUDIT_LOG_ACTIONS) {
@@ -47,7 +49,9 @@ describe("Tenant Audit Log Contracts & Types", () => {
     expect(AUDIT_LOG_ENTITY_TYPES).toContain("share_link");
     expect(AUDIT_LOG_ENTITY_TYPES).toContain("api_key");
     expect(AUDIT_LOG_ENTITY_TYPES).toContain("subscription");
+    expect(AUDIT_LOG_ENTITY_TYPES).toContain("workspace");
     expect(auditLogEntityTypeSchema.safeParse("project").success).toBe(true);
+    expect(auditLogEntityTypeSchema.safeParse("workspace").success).toBe(true);
   });
 
   it("validates valid tenantAuditLog entries with and without actor details", () => {

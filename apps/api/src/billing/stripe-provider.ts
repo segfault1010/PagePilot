@@ -26,6 +26,7 @@ export interface BillingProvider {
   createCustomerPortalSession(
     params: CreatePortalSessionParams,
   ): Promise<CustomerPortalSessionResponse>;
+  cancelSubscription(subscriptionId: string): Promise<void>;
   verifyWebhookSignature(
     rawBody: string | Buffer,
     signature: string,
@@ -97,6 +98,18 @@ export class StripeBillingProvider implements BillingProvider {
     };
   }
 
+  async cancelSubscription(subscriptionId: string): Promise<void> {
+    try {
+      await this.stripe.subscriptions.cancel(subscriptionId);
+    } catch (err: any) {
+      // If the subscription is already canceled (resource_missing or 404), consider it canceled
+      if (err?.code === "resource_missing" || err?.statusCode === 404) {
+        return;
+      }
+      throw err;
+    }
+  }
+
   verifyWebhookSignature(
     rawBody: string | Buffer,
     signature: string,
@@ -109,6 +122,8 @@ export class StripeBillingProvider implements BillingProvider {
 export class MockBillingProvider implements BillingProvider {
   public mockSessionsCreated: any[] = [];
   public mockPortalsCreated: any[] = [];
+  public mockSubscriptionsCanceled: string[] = [];
+  public shouldFailCancel = false;
   public eventsToConstruct: Map<string, Stripe.Event> = new Map();
 
   async createCheckoutSession(
@@ -133,6 +148,13 @@ export class MockBillingProvider implements BillingProvider {
     };
   }
 
+  async cancelSubscription(subscriptionId: string): Promise<void> {
+    if (this.shouldFailCancel) {
+      throw new Error("Stripe network error: failed to cancel subscription");
+    }
+    this.mockSubscriptionsCanceled.push(subscriptionId);
+  }
+
   verifyWebhookSignature(
     rawBody: string | Buffer,
     signature: string,
@@ -155,3 +177,4 @@ export class MockBillingProvider implements BillingProvider {
     throw new Error("Unable to parse event payload");
   }
 }
+

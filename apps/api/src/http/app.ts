@@ -101,6 +101,9 @@ import type { AuditLogsStore } from "../audit-logs/audit-logs-store.js";
 import { SupabaseAuditLogsStore } from "../audit-logs/audit-logs-store.js";
 import { AuditLoggerService, extractAuditContext } from "../audit-logs/audit-logger-service.js";
 import { createAuditLogsRouter } from "../audit-logs/routes.js";
+import type { WorkspaceStore } from "../workspace/workspace-store.js";
+import { WorkspaceDeletionManager } from "../workspace/workspace-deletion-manager.js";
+import { createWorkspaceRouter } from "../workspace/routes.js";
 import { requireOrgRole } from "../auth/middleware.js";
 
 export interface AppOptions extends AuthMiddlewareOptions {
@@ -148,6 +151,10 @@ export interface AppOptions extends AuthMiddlewareOptions {
   getAuditLogStore?: (req: Request) => AuditLogsStore;
   /** Injectable for tests; audit logger service */
   auditLogger?: AuditLoggerService;
+  /** Injectable for tests; workspace store */
+  getWorkspaceStore?: (req: Request) => WorkspaceStore;
+  /** Injectable for tests; workspace deletion manager */
+  workspaceDeletionManager?: WorkspaceDeletionManager;
 }
 
 export function sendApiError(
@@ -520,6 +527,21 @@ export function createApp(options: AppOptions = {}): Express {
     createAuditLogsRouter({
       auditLogger,
       getStore: options.getAuditLogStore,
+    }),
+  );
+
+  // -------------------------------------------------------------------------
+  // Authenticated Workspace Lifecycle Routes (Export & GDPR Deletion)
+  // -------------------------------------------------------------------------
+  app.use(
+    "/api/workspace",
+    requireAuth(options),
+    requireWorkspace(options),
+    createWorkspaceRouter({
+      getStore: options.getWorkspaceStore,
+      deletionManager: options.workspaceDeletionManager,
+      billingProvider: options.billingProvider,
+      auditLogger,
     }),
   );
 

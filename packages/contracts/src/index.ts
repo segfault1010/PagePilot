@@ -16,3 +16,4 @@ export * from "./accessibility-types.js";
 export * from "./billing-types.js";
 export * from "./feature-flags.js";
 export * from "./audit-log-types.js";
+export * from "./workspace-lifecycle-types.js";

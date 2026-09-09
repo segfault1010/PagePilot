@@ -616,5 +616,58 @@ describe("Supabase Multi-Tenant SQL Migration Validation", () => {
     expect(auditSql).toContain("CREATE OR REPLACE FUNCTION public.claim_audit_log_outbox_events");
     expect(auditSql).toContain("FOR UPDATE SKIP LOCKED");
   });
+
+  it("defines workspace_deletion_jobs, lease-fenced state machine RPCs, and atomic purge RPC with internal owner check", () => {
+    const purgeSql = getMigrationSql("20260913120000_workspace_lifecycle_and_purge.sql");
+
+    // Table creation
+    expect(purgeSql).toContain("CREATE TABLE IF NOT EXISTS public.workspace_deletion_jobs");
+
+    // Columns
+    expect(purgeSql).toContain("organization_id UUID NOT NULL");
+    expect(purgeSql).toContain("actor_user_id UUID NOT NULL");
+    expect(purgeSql).toContain("CHECK (state IN ('pending', 'canceling_billing', 'purging_database', 'cleaning_storage', 'completed', 'failed'))");
+    expect(purgeSql).toContain("lease_token UUID NOT NULL DEFAULT gen_random_uuid()");
+    expect(purgeSql).toContain("lease_expires_at TIMESTAMPTZ");
+
+    // Indexes
+    expect(purgeSql).toContain("idx_workspace_deletion_jobs_org");
+    expect(purgeSql).toContain("idx_workspace_deletion_jobs_pending");
+
+    // RLS enabled and forced
+    expect(purgeSql).toContain("ALTER TABLE public.workspace_deletion_jobs ENABLE ROW LEVEL SECURITY;");
+    expect(purgeSql).toContain("ALTER TABLE public.workspace_deletion_jobs FORCE ROW LEVEL SECURITY;");
+
+    // SELECT policy for owner only
+    expect(purgeSql).toContain("workspace_deletion_jobs_select_policy");
+    expect(purgeSql).toContain("public.is_org_owner(organization_id)");
+
+    // Zero client write policies
+    expect(purgeSql).not.toContain("CREATE POLICY workspace_deletion_jobs_insert");
+    expect(purgeSql).not.toContain("CREATE POLICY workspace_deletion_jobs_update");
+    expect(purgeSql).not.toContain("CREATE POLICY workspace_deletion_jobs_delete");
+
+    // claim_workspace_deletion_job RPC
+    expect(purgeSql).toContain("CREATE OR REPLACE FUNCTION public.claim_workspace_deletion_job");
+    expect(purgeSql).toContain("FOR UPDATE SKIP LOCKED");
+    expect(purgeSql).toContain("gen_random_uuid()");
+
+    // advance_workspace_deletion_job RPC with lease fencing
+    expect(purgeSql).toContain("CREATE OR REPLACE FUNCTION public.advance_workspace_deletion_job");
+    expect(purgeSql).toMatch(/WHERE id = p_job_id\s+AND lease_token = p_lease_token/);
+
+    // purge_workspace_atomic RPC with internal owner authorization, confirmation phrase check, and transaction-local purge bypass
+    expect(purgeSql).toContain("CREATE OR REPLACE FUNCTION public.purge_workspace_atomic");
+    expect(purgeSql).toContain("p_confirmation_phrase TEXT");
+    expect(purgeSql).toContain("DELETE WORKSPACE");
+    expect(purgeSql).toContain("SECURITY DEFINER");
+    expect(purgeSql).toContain("SET search_path = public, auth, pg_temp");
+    expect(purgeSql).toContain("role = 'owner'");
+    expect(purgeSql).toContain("PERFORM set_config('pagepilot.allow_tenant_purge', 'on', true);");
+
+    // Grants & Revocations
+    expect(purgeSql).toContain("REVOKE ALL ON FUNCTION public.purge_workspace_atomic(UUID, UUID, TEXT, TEXT) FROM PUBLIC, anon;");
+    expect(purgeSql).toContain("GRANT EXECUTE ON FUNCTION public.purge_workspace_atomic(UUID, UUID, TEXT, TEXT) TO authenticated, service_role;");
+  });
 });
 

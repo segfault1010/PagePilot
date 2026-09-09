@@ -17,6 +17,8 @@ export const AUDIT_LOG_ACTIONS = [
   "api_key.created",
   "api_key.revoked",
   "billing.subscription_changed",
+  "workspace.exported",
+  "workspace.deletion_requested",
 ] as const;
 
 export type AuditLogAction = (typeof AUDIT_LOG_ACTIONS)[number];
@@ -34,6 +36,7 @@ export const AUDIT_LOG_ENTITY_TYPES = [
   "share_link",
   "api_key",
   "subscription",
+  "workspace",
 ] as const;
 
 export type AuditLogEntityType = (typeof AUDIT_LOG_ENTITY_TYPES)[number];

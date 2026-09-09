@@ -174,6 +174,8 @@ class TestBillingProvider implements BillingProvider {
     return { portalUrl: "https://billing.stripe.com/portal" };
   }
 
+  async cancelSubscription(_subscriptionId: string): Promise<void> {}
+
   verifyWebhookSignature(payload: string | Buffer, signature: string, _secret: string): any {
     if (signature === "invalid-signature") {
       throw new Error("No signatures found matching the expected signature for payload");

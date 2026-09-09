@@ -338,7 +338,7 @@ This roadmap defines the evolution of PagePilot from a single-project MVP into a
 ---
 
 ### Milestone 7: Commercial & Enterprise
-- **Status:** `Active (Task 7.1 Complete & Verified)`
+- **Status:** `Active (Tasks 7.1, 7.2 & 7.3 Complete & Verified)`
 - **Product Outcome:** Paid self-serve subscription plans and enterprise security controls.
 - **Dependencies:** Milestone 3, Milestone 4.
 - **Tasks:**
@@ -366,7 +366,16 @@ This roadmap defines the evolution of PagePilot from a single-project MVP into a
     - Filterable and paginated API: `GET /api/workspace/audit-logs` with streaming RFC 4180 CSV export (UTF-8 BOM, formula injection defense).
     - Web UI: `<AuditLogViewer />` in workspace settings with action filter, date range, table, JSON details inspector modal, and role-based gating (`owner`/`admin`).
     - Verified with 1023 tests passing across 117 test files (1 skipped), live Supabase migration and RLS verification, live immutability trigger tests, live purge verification, live atomic claim RPC smoke, and production build verification.
-  - **Task 7.3 — Workspace Data Export & Compliance (GDPR Deletion):** `Planned`
+  - **Task 7.3 — Workspace Data Export & Compliance (GDPR Deletion):** `[x] Complete & Verified`
+    - Complete 28-table database classification (25 tenant-owned tables exported & cascaded; 1 transient outbox queue cascaded; 1 profile system table preserved; 1 platform financial ledger preserved).
+    - Versioned direct-streaming workspace export (`WORKSPACE_EXPORT_SCHEMA_VERSION = "1.0.0"`) with $O(\text{batch})$ chunked streaming and zero whole-payload buffering.
+    - Strict secret exclusion (`token_hash` omitted from share links, `encrypted_credentials` omitted from integrations) and explicit non-bundling notice for binary screenshots.
+    - Owner-only deletion authorization with dual confirmation (workspace slug + literal `"DELETE WORKSPACE"`).
+    - Atomic PostgreSQL purge RPC (`public.purge_workspace_atomic`) with `SECURITY DEFINER`, fixed `search_path`, internal owner authorization on actor user ID derived from session JWT, strict PostgreSQL-level enforcement of confirmation phrase `"DELETE WORKSPACE"` (rejects missing, null, or mismatched phrases), and transaction-local `pagepilot.allow_tenant_purge = 'on'` bypassing Task 7.2 audit log immutability trigger.
+    - Durable `public.workspace_deletion_jobs` state machine with `lease_token` fencing on every state transition, crash recovery at every state, and Stripe-first cancellation ordering before database purge.
+    - Authoritative recursive Supabase Storage cleanup (`audit-screenshots`, prefix `orgs/<orgId>/`) removing all tracked and orphaned files.
+    - Data & Privacy UI (`<DataPrivacySettingsCard />`, `<DeleteWorkspaceModal />`) and user session invalidation upon completion.
+    - Verified with 1055 tests passing across 122 test files (1 skipped), live Supabase migration and RLS verification, live purge immutability bypass, live stale worker lease fencing, live storage cleanup, live confirmation phrase rejection proof, and production build verification.
   - **Task 7.4 — Programmatic API Keys & Usage Governance:** `Planned`
   - **Task 7.5 — SAML / SSO Assessment & Enterprise Readiness:** `Planned`
 - **Must Include:**

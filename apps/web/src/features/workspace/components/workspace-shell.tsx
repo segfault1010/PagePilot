@@ -42,6 +42,7 @@ import { IntegrationsManager } from "../../integrations/components/integrations-
 import { BillingSettingsCard } from "../../billing/components/billing-settings-card";
 import { QuotaLimitModal } from "../../billing/components/quota-limit-modal";
 import { AuditLogViewer } from "../../audit-logs/components/audit-log-viewer";
+import { DataPrivacySettingsCard } from "./data-privacy-settings-card";
 
 const PAGE_SIZE = 10;
 
@@ -55,7 +56,7 @@ export function WorkspaceShell({ onSwitchToOneOffAudit }: WorkspaceShellProps) {
   const orgName = workspace?.organization.name || "Workspace";
 
   // Navigation tab state
-  const [navSection, setNavSection] = useState<"projects" | "work" | "integrations" | "billing" | "audit-logs">("projects");
+  const [navSection, setNavSection] = useState<"projects" | "work" | "integrations" | "billing" | "audit-logs" | "privacy">("projects");
   const [quotaModal, setQuotaModal] = useState<{
     isOpen: boolean;
     type: "pages" | "audits";
@@ -509,6 +510,21 @@ export function WorkspaceShell({ onSwitchToOneOffAudit }: WorkspaceShellProps) {
               )}
               <button
                 type="button"
+                onClick={() => {
+                  setNavSection("privacy");
+                  setActiveReport(null);
+                  setActiveComparison(null);
+                }}
+                className={`rounded-md px-3 py-1.5 font-medium transition ${
+                  navSection === "privacy"
+                    ? "bg-neutral-900 text-neutral-100"
+                    : "text-neutral-400 hover:text-neutral-200"
+                }`}
+              >
+                Data & Privacy
+              </button>
+              <button
+                type="button"
                 onClick={onSwitchToOneOffAudit}
                 className="rounded-md px-3 py-1.5 font-medium text-neutral-400 transition hover:text-neutral-200"
               >
@@ -556,7 +572,14 @@ export function WorkspaceShell({ onSwitchToOneOffAudit }: WorkspaceShellProps) {
         )}
 
         {/* View Routing */}
-        {navSection === "audit-logs" ? (
+        {navSection === "privacy" ? (
+          <DataPrivacySettingsCard
+            organizationSlug={workspace?.organization.slug || ""}
+            organizationName={orgName}
+            userRole={role}
+            onWorkspaceDeleted={() => signOut()}
+          />
+        ) : navSection === "audit-logs" ? (
           <AuditLogViewer userRole={role} />
         ) : navSection === "billing" ? (
           <BillingSettingsCard userRole={role} />

@@ -1257,9 +1257,89 @@ To establish a dedicated, secure multi-tenant database environment for PagePilot
     1. Forced RLS and client write rejection (anonymous client write rejected with PostgreSQL `42501`).
     2. Immutability trigger: direct `UPDATE` rejected with SQLSTATE `27000`, direct `DELETE` rejected with SQLSTATE `27000`.
     3. Controlled purge: deletion succeeds when `pagepilot.allow_tenant_purge = 'on'`.
-    4. Atomic `claim_audit_log_outbox_events` stored procedure verified with `FOR UPDATE SKIP LOCKED`.
-  - Production build (`tsc -b && vite build`) and workspace typecheck (`tsc -b`) pass with 0 errors.
+## D72 — Workspace Data Portability Export and Irreversible GDPR Deletion Architecture (Milestone 7 Task 7.3)
+
+- **Problem & Motivation**:
+  - Growth teams and enterprise compliance officers operating under GDPR, CCPA, and modern privacy regulations require two fundamental data governance capabilities:
+    1. **Data Portability (GDPR Article 20 / CCPA)**: The ability to export all tenant-owned workspace data in a structured, commonly used, machine-readable format without memory exhaustion or data corruption.
+    2. **Right to Erasure / Deletion (GDPR Article 17)**: The ability for workspace owners to permanently and irreversibly delete all tenant-scoped data, including database records across projects, pages, runs, reports, and evidence, as well as external storage assets (screenshots) and third-party subscription states (Stripe).
+  - **Critical Architectural Challenges & Invariants**:
+    1. **Complete Database Schema Accounting**: Every single table in the database must have an unambiguous, audited classification (tenant-owned vs platform vs transient queue vs user profile). Partial deletions or missing cascades violate data isolation and legal compliance.
+    2. **Secret & Binary Exclusion**: Data exports must never leak cryptographic secrets (`token_hash` from share links, `encrypted_credentials` from integrations) or service-role metadata. Binary screenshot assets are multi-gigabyte object files residing in Supabase Storage; bundling them into a JSON payload would trigger out-of-memory crashes. Exports must contain complete structured metadata and perceptual hashes, with explicit notice that binary screenshot images are not bundled in the JSON export archive.
+    3. **True Memory-Safe Streaming**: Whole-payload JSON serialization in Node.js serverless functions would exhaust heap limits on large workspaces. The export pipeline must stream table blocks in small chunks ($O(\text{batch})$ memory footprint) directly to the HTTP response stream.
+    4. **Owner-Only Gated Deletion**: Only organization owners (`owner` role) are permitted to request deletion. Admins, members, and viewers must receive HTTP 403. Double explicit confirmation (matching workspace slug + literal text `"DELETE WORKSPACE"`) is required.
+    5. **Database-Level Immutability Bypass Protection**: In Task 7.2, an immutability trigger (`trg_tenant_audit_logs_immutability`) was deployed to permanently block `DELETE` on `tenant_audit_logs` (SQLSTATE `27000`). Legitimate workspace deletion cascade transactions require a transaction-local setting (`pagepilot.allow_tenant_purge = 'on'`) inside an authorized `SECURITY DEFINER` function with fixed `search_path`.
+    6. **Internal Owner Authorization in PostgreSQL**: The atomic purge function (`public.purge_workspace_atomic`) must not trust the caller blindly. It must receive the verified actor user ID from the session JWT and verify inside the database transaction that this actor is currently an `owner` of the target organization.
+    7. **Durable Asynchronous Job Machine with Lease Fencing**: Deletion is a multi-step operation (Stripe cancellation $\to$ PostgreSQL database purge $\to$ recursive Supabase Storage prefix cleanup $\to$ completion). Using in-memory jobs risks lost state on worker restart. The job state machine must be durably persisted in `public.workspace_deletion_jobs`, use `lease_token` fencing on every single state transition to prevent stale workers from corrupting or overwriting active jobs, and enforce crash-safe recovery.
+    8. **Strict Operational Ordering**: Stripe cancellation MUST occur BEFORE database purge. If Stripe throws a network or billing error, the database purge is aborted and the tenant's data remains intact for recovery. Once the database purge executes, tenant rows are permanently gone. If storage cleanup fails, the worker can safely retry without attempting to resurrect deleted database rows.
+    9. **Authoritative Recursive Storage Prefix Cleanup**: Supabase Storage prefix `audit-screenshots/orgs/<organizationId>/` must be recursively cleaned, deleting both tracked screenshots and any orphaned files.
+- **Architectural Decisions & Implementation**:
+  - **Complete 28-Table Accounting**:
+    - **25 Tenant-Owned Tables (Exported & Cascaded)**: `organizations`, `memberships`, `projects`, `monitored_pages`, `audit_runs`, `audit_reports`, `score_snapshots`, `findings`, `recommendations`, `alerts`, `alert_deliveries`, `work_items`, `work_item_activities`, `report_share_links` (token_hash excluded), `integration_connections` (encrypted_credentials excluded), `page_analytics_snapshots`, `audit_screenshots`, `visual_analysis_reviews`, `visual_diff_results`, `page_performance_metrics`, `accessibility_evaluations`, `accessibility_evidence`, `subscriptions`, `usage_records`, `tenant_audit_logs`.
+    - **1 Transient Queue (Excluded from Export, Cascaded in Purge)**: `tenant_audit_log_outbox` (transient internal delivery queue; cascaded via `organization_id`).
+    - **1 System Identity Table (Preserved)**: `profiles` (represents global user accounts spanning multiple workspaces; only the tenant's `memberships` rows are deleted).
+    - **1 Platform Financial Ledger Table (Excluded from Export, Preserved)**: `stripe_webhook_events` (immutable platform audit trail for Stripe events; retained for compliance and reconciliation).
+  - **Shared Contract Layer (`packages/contracts/src/workspace-lifecycle-types.ts`)**:
+    - Schema version constant: `WORKSPACE_EXPORT_SCHEMA_VERSION = "1.0.0"`.
+    - Structured export payload schema: `workspaceExportPayloadSchema` defining export metadata (exportedAt, schemaVersion, notice, organization summary) and arrays for all 25 tenant tables.
+    - Deletion request/response schemas: `deleteWorkspaceRequestSchema` requiring `confirmSlug` and `confirmationPhrase: "DELETE WORKSPACE"`.
+    - Job state schema: `workspaceDeletionJobSchema` with states `pending`, `canceling_billing`, `purging_database`, `cleaning_storage`, `completed`, `failed`.
+    - Lease-fenced claimed job schema: `claimedWorkspaceDeletionJobSchema` with mandatory `lease_token: z.string().uuid()`.
+  - **Database Migration (`supabase/migrations/20260913120000_workspace_lifecycle_and_purge.sql`)**:
+    - Table `public.workspace_deletion_jobs`: tracks deletion lifecycle with `organization_id`, `requested_by_user_id`, `state`, `lease_token UUID`, `lease_expires_at TIMESTAMPTZ`, and error logs. Forced RLS with owner-only SELECT.
+    - RPC `public.claim_workspace_deletion_job(p_worker_id, p_lease_seconds)`: selects earliest unclaimed/expired job using `FOR UPDATE SKIP LOCKED`, generates fresh `gen_random_uuid()` lease token, sets 60s lease, and transitions `pending` $\to$ `canceling_billing`.
+    - RPC `public.advance_workspace_deletion_job(p_job_id, p_lease_token, p_next_state, p_error_message)`: enforces `WHERE id = p_job_id AND lease_token = p_lease_token`. Rejects stale workers whose lease expired or was reclaimed.
+    - RPC `public.purge_workspace_atomic(p_org_id, p_actor_user_id, p_confirm_slug, p_confirmation_phrase)`:
+      - `SECURITY DEFINER` with fixed `search_path = public, auth, pg_temp`.
+      - Validates actor is current `owner` in `memberships`: `IF NOT EXISTS (SELECT 1 FROM memberships WHERE organization_id = p_org_id AND user_id = p_actor_user_id AND role = 'owner') THEN RAISE EXCEPTION 'UNAUTHORIZED'`.
+      - Verifies confirmation phrase strictly equals `"DELETE WORKSPACE"` inside PostgreSQL engine, rejecting missing, null, or mismatched phrases.
+      - Verifies organization slug matches `p_confirm_slug`.
+      - Executes `PERFORM set_config('pagepilot.allow_tenant_purge', 'on', true);` for transaction scope, allowing cascade deletion through `trg_tenant_audit_logs_immutability`.
+      - Deletes `organizations WHERE id = p_org_id`, triggering foreign key cascade across all tenant tables and transient outbox entries.
+    - Explicit privilege hardening: `REVOKE ALL ON FUNCTION public.purge_workspace_atomic(UUID, UUID, TEXT, TEXT) FROM PUBLIC, anon; GRANT EXECUTE TO authenticated, service_role;`.
+  - **API Streaming Export & Deletion State Machine (`apps/api/src/workspace/`)**:
+    - `SupabaseWorkspaceStore`:
+      - `streamExportToResponse`: streams chunked JSON response header, writes tables sequentially in bounded cursor batches (100–500 rows per query), and writes JSON closing brackets. Peak memory is $O(\text{batch})$.
+      - Strict secret omission: `report_share_links` excludes `token_hash`; `integration_connections` excludes `encrypted_credentials`.
+      - `cleanStoragePrefix`: uses recursive pagination (`storage.from('audit-screenshots').list(...)`) to list and batch-remove all files under `orgs/<orgId>/`, guaranteeing cleanup of both tracked and orphaned screenshots.
+    - `WorkspaceDeletionManager`:
+      - Orchestrates durable state machine with lease token fencing:
+        - `canceling_billing`: cancels active Stripe subscription via `billingProvider.cancelSubscription()`. If Stripe throws, aborts before DB purge and marks job `failed`.
+        - `purging_database`: calls `purgeWorkspaceAtomic` with `p_confirmation_phrase = 'DELETE WORKSPACE'`. Bypasses audit log immutability trigger via transaction-local setting.
+        - `cleaning_storage`: purges storage prefix recursively.
+        - `completed`: records completion timestamp and logs completion.
+      - Worker lease fencing: every state advancement passes `job.lease_token`. Stale workers receive `false` and halt immediately.
+      - Crash recovery: upon worker startup, scans for expired leases and reclaims from the exact step where previous worker halted.
+    - Routes (`apps/api/src/workspace/routes.ts`):
+      - `GET /api/workspace/export`: owner/admin only. Logs `workspace.exported` to tenant audit log. Streams `application/json` attachment.
+      - `DELETE /api/workspace`: owner only. Validates dual confirmation (`confirmSlug` + `confirmationText: "DELETE WORKSPACE"`). Derives `actorUserId` strictly from verified session JWT. Logs `workspace.deletion_requested`. Queues deletion job and triggers processing.
+      - `GET /api/workspace/deletion-status`: checks status of pending or completed deletion job.
+  - **Web Client UI (`apps/web/src/features/workspace/`)**:
+    - `<DataPrivacySettingsCard />`: integrated into `WorkspaceShell` under the dedicated "Data & Privacy" tab.
+      - Portability Section: describes export contents, explicit notice that screenshot binaries are not bundled, GDPR Article 20 copy, and one-click direct streaming download button.
+      - Privacy & Security Standards: summarizes RLS, encryption, 90-day retention, and server-side secret boundaries.
+      - Danger Zone: visible only to `owner` role (non-owners see explicit notice that only workspace owners may delete the workspace).
+    - `<DeleteWorkspaceModal />`: dual confirmation dialog requiring exact workspace slug entry and typing `"DELETE WORKSPACE"`. Irreversible warning copy. Upon completion, invalidates user session and redirects to sign-in.
+- **Verification Evidence**:
+  - Full workspace test suite: **1055 tests passing across 122 test files (1 skipped)**.
+  - Contracts tests: 273 tests passing across 23 test files (`workspace-lifecycle-types.test.ts` 11 tests, `migration-schema.test.ts` 28 tests).
+  - API export tests: 4 tests (`apps/api/tests/workspace-export.test.ts`) verifying owner/admin streaming, member/viewer 403 rejection, secret exclusion (`token_hash`, `encrypted_credentials`), and non-bundling metadata notice.
+  - API deletion tests: 8 tests (`apps/api/tests/workspace-deletion.test.ts`) verifying owner-only access, dual confirmation validation, direct `purgeWorkspaceAtomic` confirmation phrase mismatch rejection, Stripe-first failure ordering, lease fencing rejection of stale workers, concurrent deletion idempotency, and crash recovery.
+  - Web UI tests: 6 tests (`apps/web/tests/data-privacy-ui.test.tsx`) verifying export download trigger, non-bundling copy, owner-only danger zone, double confirmation validation, and session invalidation.
+  - Live Supabase runtime smoke test: `apps/api/tests/workspace-lifecycle-runtime-smoke.test.ts` passing all live tests against dedicated project `qzlffxlmrhqfjeohsnkm`:
+    1. Table `workspace_deletion_jobs` exists with forced RLS and owner-only SELECT.
+    2. Task 7.2 immutability trigger blocks direct audit log deletion outside purge transaction.
+    3. Non-owner rejection: non-owner actor user ID rejected with `UNAUTHORIZED`.
+    4. Slug mismatch rejection: mismatched slug rejected.
+    5. Direct authenticated owner call with correct slug but missing/wrong confirmation phrase rejected inside PostgreSQL.
+    6. Stale worker lease fencing: worker with expired/mismatched lease token rejected (`advance_workspace_deletion_job` returns `false`).
+    7. Atomic purge execution: `purge_workspace_atomic` with owner actor ID, matching slug, and exact confirmation phrase `"DELETE WORKSPACE"` successfully bypasses immutability trigger, deletes organization, and cascades across all tenant tables.
+    8. Storage prefix cleanup: recursively removes both tracked and orphaned objects under `orgs/<orgId>/`.
+    9. Deletion job completed successfully.
+  - Production build (`tsc -b && vite build`) passes with 0 errors (`dist/assets/index-C_nGkUMx.js` 879.39 kB / gzip 212.09 kB).
+  - Workspace typecheck (`tsc -b`) passes with 0 errors.
   - Secret scan: 0 secrets leaked in `apps/web/dist`.
+
 
 
 
