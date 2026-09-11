@@ -669,5 +669,38 @@ describe("Supabase Multi-Tenant SQL Migration Validation", () => {
     expect(purgeSql).toContain("REVOKE ALL ON FUNCTION public.purge_workspace_atomic(UUID, UUID, TEXT, TEXT) FROM PUBLIC, anon;");
     expect(purgeSql).toContain("GRANT EXECUTE ON FUNCTION public.purge_workspace_atomic(UUID, UUID, TEXT, TEXT) TO authenticated, service_role;");
   });
+
+  it("defines api_keys table, audit_runs columns and indexes, and claim_and_create_programmatic_audit_atomic RPC", () => {
+    const apiKeySql = getMigrationSql("20260914120000_api_keys.sql");
+
+    // Table creation
+    expect(apiKeySql).toContain("CREATE TABLE IF NOT EXISTS public.api_keys");
+    expect(apiKeySql).toContain("organization_id UUID NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE");
+    expect(apiKeySql).toContain("key_prefix TEXT NOT NULL");
+    expect(apiKeySql).toContain("key_hash TEXT NOT NULL UNIQUE");
+
+    // audit_runs modifications
+    expect(apiKeySql).toContain("ADD COLUMN IF NOT EXISTS request_fingerprint TEXT");
+    expect(apiKeySql).toContain("ADD COLUMN IF NOT EXISTS execution_mode TEXT NOT NULL DEFAULT 'async'");
+    expect(apiKeySql).toContain("CHECK (execution_mode IN ('async', 'sync'))");
+    expect(apiKeySql).toContain("uq_audit_runs_org_idempotency");
+    expect(apiKeySql).toContain("idx_audit_runs_queued_recovery");
+
+    // RLS enabled and forced
+    expect(apiKeySql).toContain("ALTER TABLE public.api_keys ENABLE ROW LEVEL SECURITY;");
+    expect(apiKeySql).toContain("ALTER TABLE public.api_keys FORCE ROW LEVEL SECURITY;");
+    expect(apiKeySql).toContain("api_keys_select_policy");
+    expect(apiKeySql).toContain("public.is_org_admin_or_owner(organization_id)");
+
+    // Atomic claim RPC
+    expect(apiKeySql).toContain("CREATE OR REPLACE FUNCTION public.claim_and_create_programmatic_audit_atomic");
+    expect(apiKeySql).toContain("FOR UPDATE");
+    expect(apiKeySql).toContain("p_request_fingerprint");
+    expect(apiKeySql).toContain("IDEMPOTENCY_KEY_REUSE_WITH_DIFFERENT_PARAMS");
+    expect(apiKeySql).toContain("public.create_monitored_page_atomic");
+    expect(apiKeySql).toContain("public.usage_records");
+    expect(apiKeySql).toContain("PLAN_AUDIT_QUOTA_EXCEEDED");
+  });
 });
+
 

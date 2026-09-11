@@ -338,7 +338,7 @@ This roadmap defines the evolution of PagePilot from a single-project MVP into a
 ---
 
 ### Milestone 7: Commercial & Enterprise
-- **Status:** `Active (Tasks 7.1, 7.2 & 7.3 Complete & Verified)`
+- **Status:** `Active (Tasks 7.1, 7.2, 7.3 & 7.4 Complete & Verified)`
 - **Product Outcome:** Paid self-serve subscription plans and enterprise security controls.
 - **Dependencies:** Milestone 3, Milestone 4.
 - **Tasks:**
@@ -375,8 +375,33 @@ This roadmap defines the evolution of PagePilot from a single-project MVP into a
     - Durable `public.workspace_deletion_jobs` state machine with `lease_token` fencing on every state transition, crash recovery at every state, and Stripe-first cancellation ordering before database purge.
     - Authoritative recursive Supabase Storage cleanup (`audit-screenshots`, prefix `orgs/<orgId>/`) removing all tracked and orphaned files.
     - Data & Privacy UI (`<DataPrivacySettingsCard />`, `<DeleteWorkspaceModal />`) and user session invalidation upon completion.
-    - Verified with 1055 tests passing across 122 test files (1 skipped), live Supabase migration and RLS verification, live purge immutability bypass, live stale worker lease fencing, live storage cleanup, live confirmation phrase rejection proof, and production build verification.
-  - **Task 7.4 — Programmatic API Keys & Usage Governance:** `Planned`
+  - **Task 7.4 — Programmatic API Keys & Usage Governance:** `[x] Complete & Verified`
+    - API key lifecycle: 32-byte cryptographic random keys with live prefix (`pp_live_...`), SHA-256 pre-hash DB lookup, `timingSafeEqual` constant-time verification, one-time plaintext key reveal, expiration options (`30`, `90`, `365` days, or `never`), and revocation timestamps. Zero plaintext secrets stored.
+    - Forced RLS and role gating: multi-tenant `public.api_keys` table with forced RLS and zero client write policies; managed exclusively server-side by `owner` and `admin` roles.
+    - Granular scopes: strict least-privilege scopes (`audits:trigger`, `audits:read`, `projects:read`) enforced via `requireApiKeyScope` middleware.
+    - Programmatic API Contract (`/api/v1`): authenticated via `Authorization: Bearer pp_live_...`:
+      - `POST /api/v1/audits`: asynchronous by default (`202 Accepted` returning `auditRunId` and `statusUrl`), with optional synchronous opt-in (`?sync=true` or `Prefer: wait=25`) bounded to 25s HTTP execution.
+      - `GET /api/v1/audits/:auditRunId`: observational run status retrieval.
+      - `GET /api/v1/audits`: filterable, paginated audit run index.
+      - `GET /api/v1/projects`: project and active monitored page listing.
+    - Atomic PostgreSQL RPC (`claim_and_create_programmatic_audit_atomic`):
+      - Executes under subscription lock (`FOR UPDATE`).
+      - Idempotency key checked first with deterministic SHA-256 `request_fingerprint`. Identical request returns existing run with 0 additional page/monthly quota consumption (`is_idempotent_replay: true`). Mismatched fingerprint raises `IDEMPOTENCY_KEY_REUSE_WITH_DIFFERENT_PARAMS` (PostgreSQL `P0409` / HTTP 409).
+      - Authoritatively derives tier quota limits directly from `subscriptions.plan_id` inside the `SECURITY DEFINER` function (zero client/application quota spoofing).
+      - Enforces project tenant ownership inside PostgreSQL (`projects.id = p_project_id AND projects.organization_id = p_org_id`), returning safe `PROJECT_NOT_FOUND` (PostgreSQL `P0404` / HTTP 404).
+      - Composes Task 7.1 atomic primitive `create_monitored_page_atomic` for page quota enforcement and creation.
+      - Atomically reserves monthly audit quota on new runs.
+    - Strict sync lifecycle & idempotent replays:
+      - New sync audits: creates transactional run with `execution_mode: 'sync'`, atomically claims `status: queued -> running` before invoking `analyzeTarget()`, persists results via `persist_completed_audit_report`, and transitions to terminal `completed` or `failed`.
+      - Sync replays: returns 202 if currently `running` (`isIdempotentReplay: true`), 200 with completed report if `completed`, or 200/failed. Never enqueued into Inngest.
+    - Durable Inngest queued audit reconciliation:
+      - Scheduled workflow `reconcile-queued-audits` discovers stale async runs (`execution_mode = 'async'`, `status = 'queued'`, older than 2 minutes) and dispatches Inngest events with idempotency anchors.
+      - Strictly excludes synchronous runs.
+      - Orphaned sync crash cleaner discovers crashed sync runs (`execution_mode = 'sync'`, `status IN ('queued', 'running')`, older than 3 minutes) and marks them `failed` with `error_code = 'PROCESS_CRASHED'`, guaranteeing no zombie queued runs.
+    - Tenant audit logging (Task 7.2 integration): key management logs `api_key.created` and `api_key.revoked` with actor user ID and role. Programmatic audit invocations log `actor_role = 'system'`, `authMethod = 'api_key'`, and `apiKeyId`, with zero keys, hashes, or bearer tokens logged.
+    - Workspace lifecycle & GDPR (Task 7.3 integration): `public.api_keys` classified as Table 26; included in streaming export (`GET /api/workspace/export`, excluding `key_hash`), and cascaded in workspace purge (`purge_workspace_atomic`).
+    - Web UI: `<ApiKeyManager />` under dedicated "API Keys" tab in `WorkspaceShell` (visible only to `owner` and `admin`), with creation modal, expiration dropdown, scope checkboxes, one-time secret revelation modal with clipboard copy and warning, and revocation modal.
+    - Verified with 1108 tests passing across 130 test files (1 skipped), live Supabase migration and RLS verification, live atomic claim RPC smoke, async default & sync opt-in proofs, zero client secret leakage, and production build verification.
   - **Task 7.5 — SAML / SSO Assessment & Enterprise Readiness:** `Planned`
 - **Must Include:**
   - Stripe Billing (monitored page limits, audit run quotas, customer portal).

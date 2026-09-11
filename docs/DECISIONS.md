@@ -1340,6 +1340,60 @@ To establish a dedicated, secure multi-tenant database environment for PagePilot
   - Workspace typecheck (`tsc -b`) passes with 0 errors.
   - Secret scan: 0 secrets leaked in `apps/web/dist`.
 
+## D73 — Programmatic API Keys, Usage Governance, and Async/Sync Execution Architecture (Milestone 7 Task 7.4)
+
+- **Context & Motivation**:
+  - Growth teams and CI/CD automation pipelines require programmatic access to trigger and monitor landing-page audits without relying on user session tokens.
+  - Vercel Node serverless functions enforce a 30-second execution deadline, making long-running synchronous audits fragile under network or LLM latency. Conversely, CI/CD runners may prefer short synchronous runs with explicit timeouts.
+  - Quotas and concurrency boundaries established in Task 7.1 must not be bypassed or double-spent by programmatic traffic.
+- **API Key Lifecycle & Security**:
+  - **Entropy & Prefix**: Keys are generated with 32 bytes of cryptographic random entropy (`crypto.randomBytes(32)`), formatted with live prefix `pp_live_<64-hex>`.
+  - **One-Time Revelation**: Plaintext secret keys are revealed to the creator exactly once upon creation. Plaintext keys are never persisted anywhere in the system.
+  - **Database Pre-Hash & Constant-Time Verification**: The database table `public.api_keys` stores only `key_prefix` (first 16 characters) and SHA-256 hash (`key_hash`). Lookups search by SHA-256 pre-hash and verify equality in constant time via `crypto.timingSafeEqual` to prevent timing attacks.
+  - **Forced RLS & Zero Client Write Policies**: `public.api_keys` has forced RLS with SELECT-only policies for verified organization members and zero client write policies (`INSERT`, `UPDATE`, `DELETE` withheld). All key management is performed server-side via service role, gated to `owner` and `admin` roles in `/api/workspace/api-keys`.
+- **Granular Scopes**:
+  - Strict least-privilege scopes: `audits:trigger` (triggering audits), `audits:read` (retrieving runs and reports), and `projects:read` (listing projects and pages).
+  - Enforced server-side via `requireApiKeyScope` middleware; missing scopes return HTTP 403 `FORBIDDEN`.
+- **Programmatic API Contract (`/api/v1`)**:
+  - `POST /api/v1/audits`: Asynchronous by default (`202 Accepted` returning `auditRunId` and `statusUrl`), with optional synchronous opt-in (`?sync=true` or `Prefer: wait=25`) bounded to 25s HTTP execution.
+  - `GET /api/v1/audits/:auditRunId`: Observational run status retrieval.
+  - `GET /api/v1/audits`: Filterable, paginated audit run index.
+  - `GET /api/v1/projects`: Project and active monitored page listing.
+- **Atomic PostgreSQL RPC (`claim_and_create_programmatic_audit_atomic`)**:
+  - Executes in a single PostgreSQL transaction with subscription row lock (`FOR UPDATE`).
+  - Checks idempotency key first with deterministic SHA-256 `request_fingerprint`. Identical request returns existing run with 0 additional page/monthly quota consumption (`is_idempotent_replay: true`). Mismatched fingerprint raises `IDEMPOTENCY_KEY_REUSE_WITH_DIFFERENT_PARAMS` (PostgreSQL `P0409` / HTTP 409).
+  - Authoritatively derives tier quota limits directly from `subscriptions.plan_id` inside the `SECURITY DEFINER` function (zero client/application quota spoofing).
+  - Enforces project tenant ownership inside PostgreSQL (`projects.id = p_project_id AND projects.organization_id = p_org_id`), returning safe `PROJECT_NOT_FOUND` (PostgreSQL `P0404` / HTTP 404).
+  - Reuses and composes Task 7.1 atomic primitive `create_monitored_page_atomic` for page quota enforcement and creation.
+  - Atomically reserves monthly audit quota on new runs.
+- **Strict Sync Lifecycle & Idempotent Replays**:
+  - For new sync audits: creates transactional run with `execution_mode: 'sync'`, atomically claims `status: queued -> running` before invoking `analyzeTarget()`, persists results via `persist_completed_audit_report`, and transitions to terminal `completed` or `failed`.
+  - Sync replays: returns 202 if currently `running` (`isIdempotentReplay: true`), 200 with completed report if `completed`, or 200/failed. Never enqueued into Inngest.
+- **Durable Inngest Queued Audit Reconciliation**:
+  - Scheduled workflow `reconcile-queued-audits` discovers stale async runs (`execution_mode = 'async'`, `status = 'queued'`, older than 2 minutes) and dispatches Inngest events with idempotency anchors.
+  - Strictly excludes synchronous runs.
+  - Orphaned sync crash cleaner discovers crashed sync runs (`execution_mode = 'sync'`, `status IN ('queued', 'running')`, older than 3 minutes) and marks them `failed` with `error_code = 'PROCESS_CRASHED'`, guaranteeing no zombie queued runs.
+- **Tenant Audit Logging & Workspace Lifecycle Integration**:
+  - Key creation and revocation log `api_key.created` and `api_key.revoked` with actor user ID and role. Programmatic audit invocations log `actor_role = 'system'`, `authMethod = 'api_key'`, and `apiKeyId`, with zero keys, hashes, or bearer tokens logged.
+  - `public.api_keys` is classified as Table 26; included in streaming export (`GET /api/workspace/export`, excluding `key_hash`), and cascaded in workspace purge (`purge_workspace_atomic`).
+- **Web UI & Role Gating**:
+  - `<ApiKeyManager />` integrated into `WorkspaceShell` under the dedicated "API Keys" tab, visible only to `owner` and `admin` roles.
+  - Features creation modal with scope checkboxes, expiration dropdown, one-time secret key revelation modal with clipboard copy and warning, key listing with status badges, and revocation modal.
+- **Verification Evidence**:
+  - Full workspace test suite: **1108 tests passing across 130 test files (1 skipped)**.
+  - Contracts tests: 288 tests passing across 24 test files (`api-key-types.test.ts` 14 tests, `migration-schema.test.ts` 29 tests).
+  - Cryptography tests: 4 tests (`apps/api/tests/api-key-crypto.test.ts`).
+  - Auth & Scope middleware tests: 8 tests (`apps/api/tests/api-key-auth.test.ts`).
+  - Key management API tests: 7 tests (`apps/api/tests/api-key-management-api.test.ts`).
+  - Programmatic audits API tests: 12 tests (`apps/api/tests/programmatic-audits-api.test.ts`).
+  - Reconciliation workflow tests: 3 tests (`packages/workflows/tests/queued-audit-reconciliation.test.ts`).
+  - Web UI tests: 4 tests (`apps/web/tests/api-key-manager.test.tsx`).
+  - Live Supabase runtime smoke test: `apps/api/tests/api-key-runtime-smoke.test.ts` passing all live tests against dedicated project `qzlffxlmrhqfjeohsnkm` (table creation, forced RLS, client write rejection, RPC execution, replay idempotency, 409 fingerprint mismatch rejection, cross-tenant project 404 rejection, key revocation, and secret scan).
+  - Workspace typecheck (`tsc -b`) passes with 0 errors.
+  - Production build (`tsc -b && vite build`) passes with 0 errors (`dist/assets/index-BKegaF28.js` 895.64 kB / gzip 214.98 kB).
+  - Secret scan: 0 secrets or `pp_live_` or `key_hash` leaked in `apps/web/dist`.
+
+
 
 
 

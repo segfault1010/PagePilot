@@ -846,5 +846,79 @@ export class SupabaseWorkflowPersistenceStore implements WorkflowPersistenceStor
       })
       .eq("id", deliveryId);
   }
+
+  async listStaleQueuedAsyncRuns(
+    olderThanMinutes: number,
+    limit: number = 50,
+  ): Promise<
+    Array<{
+      id: string;
+      organizationId: string;
+      projectId: string;
+      monitoredPageId: string;
+    }>
+  > {
+    const cutoff = new Date(Date.now() - olderThanMinutes * 60 * 1000).toISOString();
+    const { data, error } = await this.client
+      .from("audit_runs")
+      .select("id, organization_id, project_id, monitored_page_id")
+      .eq("status", "queued")
+      .eq("execution_mode", "async")
+      .lt("created_at", cutoff)
+      .limit(limit);
+
+    if (error || !data) {
+      return [];
+    }
+
+    return data.map((r: any) => ({
+      id: r.id,
+      organizationId: r.organization_id,
+      projectId: r.project_id,
+      monitoredPageId: r.monitored_page_id,
+    }));
+  }
+
+  async cleanupOrphanedSyncRuns(
+    olderThanMinutes: number,
+    limit: number = 50,
+  ): Promise<number> {
+    const cutoff = new Date(Date.now() - olderThanMinutes * 60 * 1000).toISOString();
+    const now = new Date().toISOString();
+
+    const { data: staleSyncRuns, error: readError } = await this.client
+      .from("audit_runs")
+      .select("id")
+      .eq("execution_mode", "sync")
+      .in("status", ["queued", "running"])
+      .lt("updated_at", cutoff)
+      .limit(limit);
+
+    if (readError || !staleSyncRuns || staleSyncRuns.length === 0) {
+      return 0;
+    }
+
+    const ids = staleSyncRuns.map((r: any) => r.id);
+    const { error: updateError } = await this.client
+      .from("audit_runs")
+      .update({
+        status: "failed",
+        error_code: "PROCESS_CRASHED",
+        error_message:
+          "Synchronous execution terminated unexpectedly due to process crash or timeout",
+        failed_at: now,
+        updated_at: now,
+      })
+      .in("id", ids)
+      .in("status", ["queued", "running"]);
+
+    if (updateError) {
+      console.error("[workflow-store] failed to cleanup orphaned sync runs:", updateError);
+      return 0;
+    }
+
+    return ids.length;
+  }
 }
+
 

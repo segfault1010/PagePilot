@@ -546,9 +546,26 @@ export const tenantAuditLogExportSchema = z.object({
 
 export type TenantAuditLogExport = z.infer<typeof tenantAuditLogExportSchema>;
 
+export const apiKeyExportSchema = z.object({
+  id: z.string().uuid(),
+  organizationId: z.string().uuid(),
+  name: z.string(),
+  keyPrefix: z.string(),
+  scopes: z.array(z.string()),
+  createdByUserId: z.string().uuid().nullable().optional(),
+  revokedByUserId: z.string().uuid().nullable().optional(),
+  expiresAt: isoDateTimeSchema.nullable().optional(),
+  revokedAt: isoDateTimeSchema.nullable().optional(),
+  lastUsedAt: isoDateTimeSchema.nullable().optional(),
+  createdAt: isoDateTimeSchema,
+  updatedAt: isoDateTimeSchema,
+});
+
+export type ApiKeyExport = z.infer<typeof apiKeyExportSchema>;
+
 /**
  * Complete Top-Level Workspace Export Payload Schema.
- * Encompasses all 25 tenant-owned tables and export metadata.
+ * Encompasses all 26 tenant-owned tables and export metadata.
  */
 export const workspaceExportPayloadSchema = z.object({
   exportMetadata: workspaceExportMetadataSchema,
@@ -577,6 +594,7 @@ export const workspaceExportPayloadSchema = z.object({
   subscriptions: z.array(subscriptionExportSchema),
   usageRecords: z.array(usageRecordExportSchema),
   auditLogs: z.array(tenantAuditLogExportSchema),
+  apiKeys: z.array(apiKeyExportSchema).default([]),
 });
 
 export type WorkspaceExportPayload = z.infer<typeof workspaceExportPayloadSchema>;

@@ -175,7 +175,7 @@ describe("Workspace Lifecycle Contracts", () => {
   });
 
   describe("workspaceExportPayloadSchema top-level aggregate", () => {
-    it("validates a complete 25-table export aggregate", () => {
+    it("validates a complete 26-table export aggregate", () => {
       const fullPayload = {
         exportMetadata: {
           version: "1.0.0",
@@ -217,12 +217,14 @@ describe("Workspace Lifecycle Contracts", () => {
         subscriptions: [],
         usageRecords: [],
         auditLogs: [],
+        apiKeys: [],
       };
 
       const parsed = workspaceExportPayloadSchema.parse(fullPayload);
       expect(parsed.exportMetadata.version).toBe("1.0.0");
       expect(parsed.organization.name).toBe("Acme Corp");
       expect(parsed.projects).toEqual([]);
+      expect(parsed.apiKeys).toEqual([]);
     });
   });
 });

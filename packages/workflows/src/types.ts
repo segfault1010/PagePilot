@@ -208,6 +208,29 @@ export interface WorkflowPersistenceStore {
     errorMessage: string,
     isPermanent: boolean,
   ): Promise<void>;
+
+  /**
+   * Discovers stale queued async runs for server-side recovery.
+   */
+  listStaleQueuedAsyncRuns?(
+    olderThanMinutes: number,
+    limit?: number,
+  ): Promise<
+    Array<{
+      id: string;
+      organizationId: string;
+      projectId: string;
+      monitoredPageId: string;
+    }>
+  >;
+
+  /**
+   * Cleans up orphaned sync audit runs left in queued or running status after process crash/timeout.
+   */
+  cleanupOrphanedSyncRuns?(
+    olderThanMinutes: number,
+    limit?: number,
+  ): Promise<number>;
 }
 
 /**

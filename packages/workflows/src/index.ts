@@ -10,4 +10,5 @@ export * from "./notifications/email-provider.js";
 export * from "./notifications/crypto.js";
 export * from "./notifications/slack-provider.js";
 export * from "./notifications/webhook-provider.js";
+export * from "./functions/queued-audit-reconciliation.js";
 

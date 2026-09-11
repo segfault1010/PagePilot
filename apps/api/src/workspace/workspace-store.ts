@@ -46,6 +46,7 @@ export interface WorkspaceExportTables {
   subscriptions: any[];
   usage_records: any[];
   tenant_audit_logs: any[];
+  api_keys: any[];
 }
 
 export type ExportTableName = keyof WorkspaceExportTables;
@@ -134,6 +135,7 @@ export const EXPORT_TABLE_NAMES: ExportTableName[] = [
   "subscriptions",
   "usage_records",
   "tenant_audit_logs",
+  "api_keys",
 ];
 
 function mapDeletionJobRow(row: any): WorkspaceDeletionJob {
@@ -192,6 +194,13 @@ export class SupabaseWorkspaceStore implements WorkspaceStore {
         return this.client
           .from("integration_connections")
           .select("id, organization_id, project_id, provider, name, status, config, key_id, events, created_by_user_id, created_at, updated_at")
+          .eq("organization_id", organizationId)
+          .order("created_at", { ascending: true });
+      case "api_keys":
+        // Explicitly exclude key_hash to guarantee zero secret leakage
+        return this.client
+          .from("api_keys")
+          .select("id, organization_id, name, key_prefix, scopes, created_by_user_id, revoked_by_user_id, expires_at, revoked_at, last_used_at, created_at, updated_at")
           .eq("organization_id", organizationId)
           .order("created_at", { ascending: true });
       default:

@@ -239,9 +239,23 @@ describe("Workspace Export API (GET /api/workspace/export)", () => {
     store.setTableRows("tenant_audit_logs", orgA, [
       { id: "log1", organization_id: orgA, action: "member.invited", entity_type: "member" },
     ]);
+
+    // 26. api_keys
+    store.setTableRows("api_keys", orgA, [
+      {
+        id: "key1",
+        organization_id: orgA,
+        name: "CI Key",
+        key_prefix: "pp_live_abcd",
+        scopes: ["audits:trigger"],
+        created_by_user_id: "user-owner",
+        created_at: "2026-09-14T00:00:00.000Z",
+        updated_at: "2026-09-14T00:00:00.000Z",
+      },
+    ]);
   }
 
-  it("allows organization owner to export all 25 tables with streaming headers and zero secret leakage", async () => {
+  it("allows organization owner to export all 26 tables with streaming headers and zero secret leakage", async () => {
     const store = new MockWorkspaceStore();
     populateMockStore(store);
     const auditStore = new InMemoryAuditLogsStore();
@@ -263,9 +277,9 @@ describe("Workspace Export API (GET /api/workspace/export)", () => {
     expect(exportData.organizationId).toBe(orgA);
     expect(exportData.notice).toContain("Binary screenshot image files are not bundled");
 
-    // All 25 tables present
+    // All 26 tables present
     const tableKeys = Object.keys(exportData.tables);
-    expect(tableKeys).toHaveLength(25);
+    expect(tableKeys).toHaveLength(26);
     expect(tableKeys).toEqual(
       expect.arrayContaining([
         "organizations",
@@ -293,6 +307,7 @@ describe("Workspace Export API (GET /api/workspace/export)", () => {
         "subscriptions",
         "usage_records",
         "tenant_audit_logs",
+        "api_keys",
       ]),
     );
 
@@ -312,6 +327,9 @@ describe("Workspace Export API (GET /api/workspace/export)", () => {
     expect(exportData.tables.integration_connections[0].id).toBe("conn1");
     expect(exportData.tables.integration_connections[0].encrypted_credentials).toBeUndefined();
     expect(res.text).not.toContain("SECRET_ENCRYPTED_KEY");
+
+    expect(exportData.tables.api_keys[0].id).toBe("key1");
+    expect(exportData.tables.api_keys[0].key_hash).toBeUndefined();
 
     // Verify audit log recorded
     const { logs } = await auditStore.query(orgA, { format: "json", limit: 10, offset: 0 });

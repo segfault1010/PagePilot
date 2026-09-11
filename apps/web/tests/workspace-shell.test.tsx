@@ -123,6 +123,7 @@ describe("Workspace Shell & App Integration", () => {
     expect(screen.getByText("growth@company.com")).toBeTruthy();
     expect(screen.getByText("owner")).toBeTruthy();
     expect(screen.getByRole("button", { name: /sign out/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /api keys/i })).toBeTruthy();
 
     // Shows Project list
     expect(await screen.findByRole("heading", { name: "Projects" })).toBeTruthy();

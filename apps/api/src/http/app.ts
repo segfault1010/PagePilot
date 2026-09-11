@@ -105,6 +105,11 @@ import type { WorkspaceStore } from "../workspace/workspace-store.js";
 import { WorkspaceDeletionManager } from "../workspace/workspace-deletion-manager.js";
 import { createWorkspaceRouter } from "../workspace/routes.js";
 import { requireOrgRole } from "../auth/middleware.js";
+import type { ApiKeyStore } from "../api-keys/api-key-store.js";
+import { createApiKeyRouter } from "../api-keys/routes.js";
+import { createApiKeyAuthMiddleware } from "../auth/api-key-auth.js";
+import { createProgrammaticRouter } from "../programmatic/routes.js";
+import { createQueuedAuditReconciliationWorkflow } from "@pagepilot/workflows";
 
 export interface AppOptions extends AuthMiddlewareOptions {
   /** Injectable for tests; production uses the real safe-fetch pipeline. */
@@ -155,6 +160,10 @@ export interface AppOptions extends AuthMiddlewareOptions {
   getWorkspaceStore?: (req: Request) => WorkspaceStore;
   /** Injectable for tests; workspace deletion manager */
   workspaceDeletionManager?: WorkspaceDeletionManager;
+  /** Injectable for tests; API key store */
+  apiKeyStore?: ApiKeyStore;
+  /** Injectable for tests; Supabase admin client for programmatic queries */
+  supabaseAdminClient?: any;
 }
 
 export function sendApiError(
@@ -546,6 +555,34 @@ export function createApp(options: AppOptions = {}): Express {
   );
 
   // -------------------------------------------------------------------------
+  // Authenticated Tenant API Keys (Protected, Owner/Admin Only)
+  // -------------------------------------------------------------------------
+  app.use(
+    "/api/workspace",
+    requireAuth(options),
+    requireWorkspace(options),
+    createApiKeyRouter({
+      store: options.apiKeyStore,
+      auditLogger,
+    }),
+  );
+
+  // -------------------------------------------------------------------------
+  // Programmatic API Endpoints (/api/v1)
+  // -------------------------------------------------------------------------
+  app.use(
+    "/api/v1",
+    createApiKeyAuthMiddleware({ store: options.apiKeyStore }),
+    createProgrammaticRouter({
+      getAuditStore: options.getAuditStore,
+      inngestClient: options.inngestClient,
+      analyzeUrl: options.analyzeUrl,
+      auditLogger,
+      supabaseClient: options.supabaseAdminClient,
+    }),
+  );
+
+  // -------------------------------------------------------------------------
   // Public Unauthenticated Shared Report Route (Read-Only)
   // -------------------------------------------------------------------------
   app.get(
@@ -676,6 +713,9 @@ export function createApp(options: AppOptions = {}): Express {
       }),
       createAlertDeliveryWorkflow({
         store,
+      }),
+      createQueuedAuditReconciliationWorkflow({
+        auditStore: store,
       }),
     ];
   };
