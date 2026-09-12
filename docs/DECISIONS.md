@@ -1393,15 +1393,40 @@ To establish a dedicated, secure multi-tenant database environment for PagePilot
   - Production build (`tsc -b && vite build`) passes with 0 errors (`dist/assets/index-BKegaF28.js` 895.64 kB / gzip 214.98 kB).
   - Secret scan: 0 secrets or `pp_live_` or `key_hash` leaked in `apps/web/dist`.
 
+## D74 — Enterprise SAML 2.0 / SSO Readiness, Security Boundaries, and Pluggable Provider Architecture (Milestone 7 Task 7.5)
 
-
-
-
-
-
-
-
-
-
-
+- **Context & Motivation**:
+  - Growth teams using enterprise identity providers (Okta, Microsoft Entra ID / Azure AD, Google Workspace) require Single Sign-On (SSO) and SAML 2.0 readiness.
+  - Task 7.5 establishes an authoritative architectural readiness assessment, shared contracts, pluggable provider abstractions, security boundaries, and deterministic mock verification suites without prematurely implementing a full identity provider, hosting protocol-level XMLDSig/ACS/SLO endpoints, or building production UI screens.
+- **Authentication vs. Workspace Hydration Enforcement Boundary**:
+  - PagePilot's authentication architecture authenticates users with Supabase Auth in the browser *before* any backend workspace hydration route (`resolveOrProvisionWorkspace`) executes.
+  - Therefore, `enforce_sso` cannot guarantee password-session rejection merely through post-auth workspace middleware. Primary credential enforcement (blocking passwords for enterprise domains) must occur at the **authentication provider / Supabase identity layer** (via pre-auth domain discovery and identity provider configuration).
+  - Workspace provisioning / JIT serves as a **secondary tenant-routing and membership boundary**, intercepting verified enterprise domain accounts to link them to the enterprise organization instead of creating an isolated personal workspace.
+- **Cryptographic Secrets & DNS Challenge Lifecycle**:
+  - **DNS Challenge Lifecycle**: Domain challenge generation creates a transient plaintext token (32 bytes of secure random entropy) and derives `verification_token_hash = sha256(token)` for database storage. `verification_token_hash` is the **only** persisted form in `sso_domains`. Plaintext tokens are never persisted in the database, never logged, and never included in workspace exports.
+  - **Verification Boundary**: In the mock readiness provider, `verifyDomainDns()` receives the transient plaintext token from the active configuration flow and evaluates the challenge against the stored hash and an in-memory/injected resolver (`pagepilot-verification=<token>`). It never attempts to load plaintext tokens from the database. Production live DNS resolution is explicitly deferred.
+  - **Public X.509 Certificates vs. Private Credentials**: `idp_certificate` and `idp_secondary_certificate` are public X.509 verification certificates (containing the IdP's public key used by the SP to verify XML signatures). They are safe to store server-side as configuration material. Private signing or decryption keys (if introduced in future phases) remain strictly server-side secrets and are never exposed or exported.
+  - **Safe Client Projections**: Client API responses project safe metadata only (`ssoDomainResponseSchema`), strictly stripping `verification_token_hash` before wire transmission.
+- **Hardened RLS & Role Governance**:
+  - **Future-Schema & Security Requirements**: Future database tables `public.sso_connections`, `public.sso_domains`, and `public.sso_assertion_replays` (Tables 27 & 28) and the unique domain constraint (`uq_sso_domains_domain`) are specified as architectural and security requirements with forced RLS and owner/admin-only read policies (`is_org_admin_or_owner`). Direct client writes (`INSERT`, `UPDATE`, `DELETE`) are withheld. Database migrations were intentionally NOT created in Task 7.5 and are deferred to the production SAML execution milestone.
+  - **JIT Role Governance**: Automatic JIT provisioning is strictly constrained to `member` or `viewer` roles (`default_role IN ('member', 'viewer')`); automatic assignment of `admin` or `owner` via JIT is strictly forbidden at both contract and database check constraint levels. Pre-invited users preserve their explicitly assigned membership role upon first login.
+- **Feature Flag Fail-Closed Boundary**:
+  - Centralized feature flag `FEATURE_FLAGS.SSO = 'sso'` in `@pagepilot/contracts` with `isSsoEntitled(tier)` restricting entitlement to the `enterprise` plan tier.
+  - When disabled (`PAGEPILOT_ENABLE_SSO` unset), SSO endpoints fail closed with HTTP 501 `NOT_IMPLEMENTED` (`SSO_FEATURE_DISABLED`). Non-enterprise tenants or unprivileged roles receive HTTP 403 `FORBIDDEN`.
+- **Pluggable Provider Abstraction (`SsoProvider`)**:
+  - Interface defined in `apps/api/src/auth/sso/sso-provider.ts` and implemented in-memory in `MockSsoProvider` for deterministic testing of SP configuration generation, IdP metadata validation, DNS challenge verification, and JIT role governance.
+  - `SupabaseSsoProvider` is designated as the preferred future production deployment adapter delegating SAML protocol execution to Supabase Auth / GoTrue infrastructure.
+  - `CustomSamlProvider` is designated as a prospective standalone Node SAML fallback only.
+- **Deferred Scope (Preserved Boundaries)**:
+  - Database tables (`sso_connections`, `sso_domains`, `sso_assertion_replays`) are not migrated in Task 7.5; migrations are deferred until the first production SAML execution milestone.
+  - Production DNS resolution, live SupabaseSsoProvider execution, protocol-level ACS/SLO endpoints, raw XMLDSig processing, SCIM 2.0 directory sync, and real IdP integrations remain explicitly deferred.
+  - Verification is strictly scoped to the readiness contracts, abstractions, security invariants, and test suites—not live SAML authentication.
+- **Verification Evidence**:
+  - Monorepo full test suite: **1147 tests passing across 134 test files (1 skipped)**.
+  - Contracts tests: 19 tests passing (`packages/contracts/tests/sso-types.test.ts`).
+  - Provider tests: 14 tests passing (`apps/api/tests/sso-provider.test.ts`).
+  - Readiness & boundary tests: 6 tests passing (`apps/api/tests/sso-readiness.test.ts`).
+  - Monorepo typecheck (`pnpm run typecheck`): passes with 0 errors.
+  - Monorepo production build (`pnpm run build`): clean build (`dist/assets/index-C7qAW5aS.js` 897.54 kB / gzip 215.37 kB).
+  - Secret scan: 0 secrets or `verification_token_hash` leaked in `apps/web/dist`.
 

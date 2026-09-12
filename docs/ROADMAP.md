@@ -15,7 +15,7 @@ This roadmap defines the evolution of PagePilot from a single-project MVP into a
 | **4. Collaboration** | Findings turned into team work | **Complete** | Finding work items (`open`, `resolved`), assignees, notes, read-only share links (Live DB Verified) |
 | **5. Integrations & Measurement** | Growth toolchain connectivity | **Complete** | Slack notifications, webhooks, UTM tracking, analytics context import |
 | **6. Deep Analysis Pipeline** | Browser-rendered evidence | **Complete** | Playwright screenshots, vision-assisted hierarchy, Lighthouse, axe checks |
-| **7. Commercial & Enterprise** | Monetization & governance | **Active** | Stripe subscriptions, usage limits, audit logs, workspace export/deletion |
+| **7. Commercial & Enterprise** | Monetization & governance | **Complete** | Stripe subscriptions, usage limits, audit logs, workspace export/deletion, API keys, SSO readiness |
 
 ---
 
@@ -338,7 +338,7 @@ This roadmap defines the evolution of PagePilot from a single-project MVP into a
 ---
 
 ### Milestone 7: Commercial & Enterprise
-- **Status:** `Active (Tasks 7.1, 7.2, 7.3 & 7.4 Complete & Verified)`
+- **Status:** `Complete & Verified (Tasks 7.1, 7.2, 7.3, 7.4 & 7.5 Complete & Verified)`
 - **Product Outcome:** Paid self-serve subscription plans and enterprise security controls.
 - **Dependencies:** Milestone 3, Milestone 4.
 - **Tasks:**
@@ -402,16 +402,28 @@ This roadmap defines the evolution of PagePilot from a single-project MVP into a
     - Workspace lifecycle & GDPR (Task 7.3 integration): `public.api_keys` classified as Table 26; included in streaming export (`GET /api/workspace/export`, excluding `key_hash`), and cascaded in workspace purge (`purge_workspace_atomic`).
     - Web UI: `<ApiKeyManager />` under dedicated "API Keys" tab in `WorkspaceShell` (visible only to `owner` and `admin`), with creation modal, expiration dropdown, scope checkboxes, one-time secret revelation modal with clipboard copy and warning, and revocation modal.
     - Verified with 1108 tests passing across 130 test files (1 skipped), live Supabase migration and RLS verification, live atomic claim RPC smoke, async default & sync opt-in proofs, zero client secret leakage, and production build verification.
-  - **Task 7.5 — SAML / SSO Assessment & Enterprise Readiness:** `Planned`
-- **Must Include:**
-  - Stripe Billing (monitored page limits, audit run quotas, customer portal).
-  - Server-enforced plan limits and grace periods.
-  - Tenant audit logging for compliance.
-  - Workspace data export and GDPR deletion compliance.
-  - API keys for programmatic audit triggering.
-  - SAML / SSO integration assessment.
-- **Explicitly Defer:** Custom enterprise on-premise deployments.
-- **Acceptance Criteria:**
-  - Stripe webhook processing is idempotent and signature-verified.
-  - Downgrade/cancellation enforces page limits gracefully without data corruption.
+   - **Task 7.5 — SAML / SSO Assessment & Enterprise Readiness:** `[x] Complete & Verified (Readiness Scope)`
+     - Authoritative architectural assessment defining the separation between authentication provider responsibilities (Supabase Auth / external IdP owning SAML ACS, SLO, XMLDSig, and password rejection for enterprise domains) and workspace hydration responsibilities (`resolveOrProvisionWorkspace` owning JIT tenant routing, domain association, and membership role assignment).
+     - Proved that `enforce_sso` cannot rely on post-auth workspace middleware to block password login because authentication executes at Supabase Auth before workspace hydration; primary enforcement belongs at the identity layer.
+     - Cryptographic DNS challenge lifecycle: transient plaintext token (32 bytes secure random entropy), SHA-256 hash (`verification_token_hash`) for database storage in `sso_domains`. Plaintext tokens are never stored, logged, or exported. In the mock readiness provider, `verifyDomainDns` evaluates DNS TXT challenge records against the stored hash and an in-memory/injected resolver, with production live DNS resolution explicitly deferred.
+     - Public X.509 verification certificate classification (`idp_certificate`, `idp_secondary_certificate` containing the IdP's public key) as configuration material, keeping private keys (if any) strictly server-side.
+     - Safe client API projection (`ssoDomainResponseSchema`) strictly excluding `verification_token_hash`.
+     - Future-schema specifications for tables (`sso_connections`, `sso_domains`, `sso_assertion_replays` as Tables 27 & 28) and unique domain constraint (`uq_sso_domains_domain`): specified as future security requirements with forced RLS, owner/admin-only read policies (`is_org_admin_or_owner`), and zero client writes; migrations are intentionally NOT created in Task 7.5.
+     - Automatic JIT role governance: strictly constrained to `member` or `viewer` (`default_role IN ('member', 'viewer')`); automatic assignment of `admin` or `owner` is strictly forbidden. Pre-invited users preserve their pre-assigned membership role.
+     - Feature flag fail-closed boundary: `FEATURE_FLAGS.SSO = 'sso'` in `@pagepilot/contracts` with `isSsoEntitled(tier)` restricting entitlement to `enterprise` tier only. Disabled flag returns HTTP 501 `NOT_IMPLEMENTED`.
+     - Pluggable provider architecture: `SsoProvider` interface and in-memory `MockSsoProvider` for deterministic testing. `SupabaseSsoProvider` designated as preferred future production adapter, with `CustomSamlProvider` as future fallback only. Production DNS resolution, live SupabaseSsoProvider execution, custom ACS/SLO endpoints, raw XMLDSig processing, SCIM 2.0 directory sync, and real IdP integrations remain explicitly deferred.
+     - Verified at the readiness contract, provider abstraction, security invariant, and mock test suite boundary (1147 tests passing across 134 test files, 1 skipped; production SAML authentication explicitly deferred).
+ - **Must Include:**
+   - Stripe Billing (monitored page limits, audit run quotas, customer portal).
+   - Server-enforced plan limits and grace periods.
+   - Tenant audit logging for compliance.
+   - Workspace data export and GDPR deletion compliance.
+   - API keys for programmatic audit triggering.
+   - SAML / SSO integration assessment.
+ - **Explicitly Defer:** Custom enterprise on-premise deployments, live external IdP connections, custom ACS/SLO handlers, production SSO UI screens.
+ - **Acceptance Criteria:**
+   - Stripe webhook processing is idempotent and signature-verified.
+   - Downgrade/cancellation enforces page limits gracefully without data corruption.
+   - SSO contracts, provider abstractions, and security boundaries verified without premature external dependencies.
+
 

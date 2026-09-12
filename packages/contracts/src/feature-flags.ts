@@ -5,11 +5,33 @@
  * - Centralized feature-flag evaluation; disabled features fail closed.
  */
 
+import type { PlanTier } from "./billing-types.js";
+
 export const FEATURE_FLAGS = {
   BILLING: "billing",
+  SSO: "sso",
 } as const;
 
 export type FeatureFlag = (typeof FEATURE_FLAGS)[keyof typeof FEATURE_FLAGS];
+
+/**
+ * Checks whether the organization's plan tier entitles it to Enterprise SSO / SAML.
+ * Only 'enterprise' tier is entitled.
+ */
+export function isSsoEntitled(tier: PlanTier): boolean {
+  return tier === "enterprise";
+}
+
+/**
+ * Resolves whether the SSO feature flag is enabled in the environment.
+ * Defaults to false (fail closed).
+ */
+export function resolveSsoEnabled(
+  env: Record<string, string | undefined> = typeof process !== "undefined" ? process.env : {},
+): boolean {
+  const flag = (env.PAGEPILOT_ENABLE_SSO || env.ENABLE_SSO || "").toLowerCase().trim();
+  return flag === "true" || flag === "1";
+}
 
 export type BillingMode = "enforced" | "bypass";
 
