@@ -1,6 +1,6 @@
 # PagePilot — Current Status
 
-**Last Updated:** September 2026  
+**Last Updated:** December 2026
 **Current Milestone:** Milestone 7 — Commercial & Enterprise (Tasks 7.1, 7.2, 7.3, 7.4 & 7.5 COMPLETE & FULLY VERIFIED; Milestone 7 Complete)  
 **Previous Milestones:** 
 - Milestone 0 — Product Foundation & Monorepo Setup (Complete & Verified)
@@ -115,6 +115,17 @@ The PagePilot monorepo architecture, core landing-page audit MVP, multi-tenant p
 ---
 
 ## 2. Quality Gates & Verification Evidence
+
+### Post-milestone audit and deployment fixes (December 2026)
+
+- Typecheck and production build passed. The full suite passed 1,154 tests across 134 files with one live Supabase test skipped. Credential-dependent checks that return early are not evidence of live service availability.
+- Production at `1038c2f` returned HTTP 500 for an anonymous example.com audit and HTTP 404 on direct shared links. Vercel logged a missing API workspace entry. See D75 for the build fix.
+- The compiled Node handler returned structured 400 and 503 responses for malformed input and missing Gemini configuration respectively. The successful report UI was exercised with a fixture. Live Gemini, Supabase authentication and protected preview runtime remain unverified in this pass.
+- Chromium verified URL validation, the example report and keyboard focus at widths of 320, 390, 768, 1024 and 1366 pixels. Browser checks also covered audit cancellation, resubmission and shared-report history. Axe reported no violations on the desktop landing page, expanded example or sign-in dialog.
+- Initial JS fell from 160.76 to 103.58 kB gzip in local builds with the same environment. The workspace and shared report viewer load on demand.
+- Next deployment check — verify a configured anonymous audit and direct shared-report navigation in an authenticated preview before production rollout.
+
+### Historical milestone checks
 
 | Quality Gate | Command | Result | Status |
 |---|---|---|---|

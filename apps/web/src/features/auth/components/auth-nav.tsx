@@ -64,11 +64,11 @@ export function AuthNav() {
         </button>
       </div>
 
-      <AuthModal
-        isOpen={modalOpen}
+      {modalOpen && <AuthModal
+        isOpen
         onClose={() => setModalOpen(false)}
         initialMode={modalMode}
-      />
+      />}
     </>
   );
 }

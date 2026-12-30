@@ -1,5 +1,6 @@
 import type { ApiError, Report } from "@pagepilot/contracts";
 import {
+  API_ERROR_CODES,
   analyzeErrorResponseSchema,
   analyzeSuccessResponseSchema,
 } from "@pagepilot/contracts";
@@ -29,12 +30,17 @@ export async function analyzeUrl(url: string, signal?: AbortSignal): Promise<Ana
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ url }),
       cache: "no-store",
-      signal: AbortSignal.any([
-        AbortSignal.timeout(35_000),
-        ...(signal ? [signal] : []),
-      ]),
+      signal: typeof AbortSignal.any === "function"
+        ? AbortSignal.any([AbortSignal.timeout(35_000), ...(signal ? [signal] : [])])
+        : signal,
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "TimeoutError") {
+      return {
+        ok: false,
+        error: { code: API_ERROR_CODES.timeout, message: "No response within 35 seconds.", retryable: true },
+      };
+    }
     return {
       ok: false,
       error: {

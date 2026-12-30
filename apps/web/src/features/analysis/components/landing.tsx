@@ -83,7 +83,7 @@ export function Landing({ initialUrl, onAnalyze }: {
     <div className="min-h-screen">
       <header className="border-b border-white/10">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-5 sm:px-8">
-          <a href="/" aria-label="PagePilot home" className="flex items-center gap-2"><BrandMark /></a>
+          <a href="/" aria-label="PagePilot home" className="flex items-center gap-2 max-[360px]:[&>span]:hidden"><BrandMark /></a>
           <div className="flex items-center gap-8">
             <a className="hidden text-sm text-neutral-300 hover:text-white md:block" href="#example">Sample report</a>
             <AuthNav />

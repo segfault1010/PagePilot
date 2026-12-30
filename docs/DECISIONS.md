@@ -1430,3 +1430,9 @@ To establish a dedicated, secure multi-tenant database environment for PagePilot
   - Monorepo production build (`pnpm run build`): clean build (`dist/assets/index-C7qAW5aS.js` 897.54 kB / gzip 215.37 kB).
   - Secret scan: 0 secrets or `verification_token_hash` leaked in `apps/web/dist`.
 
+
+## D75 — Compile the Vercel API before function tracing
+
+The production function for 1038c2f failed at startup because the workspace package pointed to an unavailable TypeScript source entry. The root build now runs Vite's server build first. It compiles internal packages into `apps/api/dist/index.js` and leaves external libraries as runtime dependencies of `@pagepilot/api`. The build imports that same package and constructs the app as a startup check. Keep runtime imports from the bundled packages represented in the API manifest when dependencies change.
+
+The static output remains confined to `apps/web/dist`. Only shared report URLs receive a frontend rewrite. API requests still use the original Node entry and the existing no-store policy.

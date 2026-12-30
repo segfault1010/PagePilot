@@ -109,3 +109,10 @@ describe("analyzeUrl client", () => {
     }
   });
 });
+
+it("distinguishes a browser timeout from a disconnected client", async () => {
+  stubFetch(async () => { throw new DOMException("Timed out", "TimeoutError"); });
+  expect(await analyzeUrl("https://example.com/")).toMatchObject({
+    ok: false, error: { code: "TIMEOUT", retryable: true },
+  });
+});

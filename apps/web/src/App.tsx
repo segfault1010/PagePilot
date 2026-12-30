@@ -6,10 +6,9 @@ import { ErrorState } from "./features/analysis/components/error-state";
 import { Landing } from "./features/analysis/components/landing";
 import { ReportView } from "./features/analysis/components/report-view";
 import { analyzeUrl } from "./features/analysis/api";
-import { AuthProvider } from "./features/auth/auth-context";
+import { AuthProvider, useAuth } from "./features/auth/auth-context";
 import { AuthNav } from "./features/auth/components/auth-nav";
 
-import { useAuth } from "./features/auth/auth-context";
 
 const WorkspaceShell = lazy(async () => ({
   default: (await import("./features/workspace/components/workspace-shell")).WorkspaceShell,
@@ -136,7 +135,15 @@ export function AppContent() {
           showWorkspaceBtn={Boolean(user)}
           onWorkspace={() => setViewMode("workspace")}
         />
-        <AnalysisLoading url={view.url} />
+        <main>
+          <AnalysisLoading url={view.url} />
+          <div className="text-center">
+            <button type="button" onClick={handleBackToLanding}
+              className="rounded-lg border border-neutral-700 px-5 py-2 text-sm hover:bg-neutral-900">
+              Cancel audit
+            </button>
+          </div>
+        </main>
       </div>
     );
   }
