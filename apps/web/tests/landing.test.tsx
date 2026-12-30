@@ -99,7 +99,7 @@ describe("App landing states", () => {
     await flushApi();
 
     expect(mockedAnalyzeUrl).toHaveBeenCalledTimes(1);
-    expect(mockedAnalyzeUrl).toHaveBeenCalledWith("https://example.com/");
+    expect(mockedAnalyzeUrl).toHaveBeenCalledWith("https://example.com/", expect.any(AbortSignal));
     expect(screen.getByText(/quick wins/i)).toBeTruthy();
     expect(
       screen.getByRole("img", { name: /overall score 70 out of 100/i }),
@@ -227,5 +227,35 @@ describe("App landing states", () => {
         name: /find what's hurting your landing page/i,
       }),
     ).toBeTruthy();
+  });
+
+  it("expands and collapses the example without submitting an audit", () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: /view full report/i }));
+    expect(screen.getByText(report.summary)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /show overview/i }));
+    expect(screen.queryByText(report.summary)).toBeNull();
+    expect(mockedAnalyzeUrl).not.toHaveBeenCalled();
+  });
+
+  it("aborts the request when leaving an unfinished audit", () => {
+    mockedAnalyzeUrl.mockReturnValueOnce(new Promise(() => {}));
+    render(<App />);
+    submitUrl("example.com");
+    const signal = mockedAnalyzeUrl.mock.calls[0][1];
+    expect(signal?.aborted).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: /back to start/i }));
+    expect(signal?.aborted).toBe(true);
+  });
+
+  it("focuses Edit URL instead of retrying a non-retryable failure", async () => {
+    mockedAnalyzeUrl.mockResolvedValueOnce({
+      ok: false, error: { code: "INVALID_URL", message: "Invalid address", retryable: false },
+    });
+    render(<App />);
+    submitUrl("example.com");
+    await flushApi();
+    expect(screen.queryByRole("button", { name: /try again/i })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /edit url/i }));
   });
 });

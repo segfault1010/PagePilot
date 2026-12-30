@@ -46,6 +46,16 @@ import { DataPrivacySettingsCard } from "./data-privacy-settings-card";
 import { ApiKeyManager } from "../../api-keys/components/api-key-manager";
 
 const PAGE_SIZE = 10;
+const sections = [
+  ["projects", "Projects"],
+  ["work", "Work Backlog"],
+  ["integrations", "Integrations"],
+  ["billing", "Billing & Plans"],
+  ["api-keys", "API Keys"],
+  ["audit-logs", "Audit Logs"],
+  ["privacy", "Data & Privacy"],
+] as const;
+type Section = (typeof sections)[number][0];
 
 export interface WorkspaceShellProps {
   onSwitchToOneOffAudit: () => void;
@@ -53,11 +63,11 @@ export interface WorkspaceShellProps {
 
 export function WorkspaceShell({ onSwitchToOneOffAudit }: WorkspaceShellProps) {
   const { user, workspace, signOut } = useAuth();
-  const role: Role = workspace?.role || "owner";
+  const role: Role = workspace?.role ?? "viewer";
   const orgName = workspace?.organization.name || "Workspace";
 
   // Navigation tab state
-  const [navSection, setNavSection] = useState<"projects" | "work" | "integrations" | "billing" | "audit-logs" | "privacy" | "api-keys">("projects");
+  const [navSection, setNavSection] = useState<Section>("projects");
   const [quotaModal, setQuotaModal] = useState<{
     isOpen: boolean;
     type: "pages" | "audits";
@@ -420,154 +430,45 @@ export function WorkspaceShell({ onSwitchToOneOffAudit }: WorkspaceShellProps) {
   return (
     <div className="min-h-screen bg-neutral-950 text-neutral-100">
       {/* Workspace Header */}
-      <header className="border-b border-neutral-900 bg-neutral-950/80 backdrop-blur-md sticky top-0 z-30">
-        <div className="mx-auto flex w-full max-w-6xl items-center justify-between px-6 py-4">
-          <div className="flex items-center gap-6">
-            <div className="flex items-center gap-2.5">
+      <header className="sticky top-0 z-30 border-b border-neutral-800 bg-neutral-950/95 backdrop-blur-md">
+        <div className="mx-auto max-w-6xl px-4 sm:px-6">
+          <div className="flex items-center justify-between gap-2 py-4">
+            <div className="flex items-center gap-2">
               <BrandMark />
-              <span className="text-xs font-semibold uppercase tracking-wider text-neutral-400">
-                Workspace
-              </span>
+              <span className="hidden text-sm text-neutral-400 md:inline">Workspace</span>
             </div>
-
-            {/* Navigation Tabs */}
-            <nav className="hidden sm:flex items-center gap-2 border-l border-neutral-800 pl-6 text-xs">
-              <button
-                type="button"
-                onClick={() => {
-                  setNavSection("projects");
-                  setActiveReport(null);
-                  setActiveComparison(null);
-                }}
-                className={`rounded-md px-3 py-1.5 font-medium transition ${
-                  navSection === "projects"
-                    ? "bg-neutral-900 text-neutral-100"
-                    : "text-neutral-400 hover:text-neutral-200"
-                }`}
-              >
-                Projects
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setNavSection("work");
-                  setActiveReport(null);
-                  setActiveComparison(null);
-                }}
-                className={`rounded-md px-3 py-1.5 font-medium transition ${
-                  navSection === "work"
-                    ? "bg-neutral-900 text-neutral-100"
-                    : "text-neutral-400 hover:text-neutral-200"
-                }`}
-              >
-                Work Backlog
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setNavSection("integrations");
-                  setActiveReport(null);
-                  setActiveComparison(null);
-                }}
-                className={`rounded-md px-3 py-1.5 font-medium transition ${
-                  navSection === "integrations"
-                    ? "bg-neutral-900 text-neutral-100"
-                    : "text-neutral-400 hover:text-neutral-200"
-                }`}
-              >
-                Integrations
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setNavSection("billing");
-                  setActiveReport(null);
-                  setActiveComparison(null);
-                }}
-                className={`rounded-md px-3 py-1.5 font-medium transition ${
-                  navSection === "billing"
-                    ? "bg-neutral-900 text-neutral-100"
-                    : "text-neutral-400 hover:text-neutral-200"
-                }`}
-              >
-                Billing & Plans
-              </button>
-              {(role === "owner" || role === "admin") && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setNavSection("api-keys");
-                    setActiveReport(null);
-                    setActiveComparison(null);
-                  }}
-                  className={`rounded-md px-3 py-1.5 font-medium transition ${
-                    navSection === "api-keys"
-                      ? "bg-neutral-900 text-neutral-100"
-                      : "text-neutral-400 hover:text-neutral-200"
-                  }`}
-                >
-                  API Keys
-                </button>
-              )}
-              {(role === "owner" || role === "admin") && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setNavSection("audit-logs");
-                    setActiveReport(null);
-                    setActiveComparison(null);
-                  }}
-                  className={`rounded-md px-3 py-1.5 font-medium transition ${
-                    navSection === "audit-logs"
-                      ? "bg-neutral-900 text-neutral-100"
-                      : "text-neutral-400 hover:text-neutral-200"
-                  }`}
-                >
-                  Audit Logs
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  setNavSection("privacy");
-                  setActiveReport(null);
-                  setActiveComparison(null);
-                }}
-                className={`rounded-md px-3 py-1.5 font-medium transition ${
-                  navSection === "privacy"
-                    ? "bg-neutral-900 text-neutral-100"
-                    : "text-neutral-400 hover:text-neutral-200"
-                }`}
-              >
-                Data & Privacy
-              </button>
-              <button
-                type="button"
-                onClick={onSwitchToOneOffAudit}
-                className="rounded-md px-3 py-1.5 font-medium text-neutral-400 transition hover:text-neutral-200"
-              >
-                One-Off Audit
-              </button>
-            </nav>
-          </div>
-
-          {/* User & Role & Sign Out */}
-          <div className="flex items-center gap-3">
-            <div className="hidden sm:flex flex-col text-right">
-              <span className="text-xs font-medium text-neutral-200">{orgName}</span>
-              <span className="text-[10px] text-neutral-400">{user?.email}</span>
+            <div className="hidden min-w-0 flex-1 text-right sm:block">
+              <p className="truncate text-sm font-medium">{orgName}</p>
+              <p className="truncate text-xs text-neutral-400">{user?.email}</p>
             </div>
-            <span className="rounded border border-neutral-800 bg-neutral-900 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
-              {role}
-            </span>
-            <button
-              type="button"
-              onClick={() => signOut()}
-              className="rounded-md border border-neutral-800 px-2.5 py-1 text-xs font-medium text-neutral-400 transition hover:bg-neutral-800 hover:text-neutral-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
-            >
+            {workspace && <span className="rounded bg-neutral-800 px-2 py-1 text-xs text-neutral-300">{role}</span>}
+            <button type="button" onClick={() => signOut()}
+              className="rounded-lg border border-neutral-700 px-2 py-2 text-xs hover:bg-neutral-800">
               Sign out
             </button>
           </div>
+          <nav aria-label="Workspace" className="flex gap-1 overflow-x-auto whitespace-nowrap pb-3 text-sm">
+            {sections.map(([key, label]) => {
+              if ((key === "api-keys" || key === "audit-logs") && role !== "admin" && role !== "owner") return null;
+              return (
+                <button key={key} type="button"
+                  aria-current={navSection === key ? "page" : undefined}
+                  onClick={() => {
+                    setNavSection(key);
+                    setActiveReport(null);
+                    setActiveComparison(null);
+                    window.scrollTo(0, 0);
+                  }}
+                  className="rounded-lg px-3 py-2 text-neutral-300 hover:bg-neutral-900 focus-visible:-outline-offset-2 aria-current:bg-indigo-400/15 aria-current:text-indigo-200">
+                  {label}
+                </button>
+              );
+            })}
+            <button type="button" onClick={onSwitchToOneOffAudit}
+              className="ml-auto rounded-lg bg-indigo-600 px-3 py-2 font-medium hover:bg-indigo-500 focus-visible:-outline-offset-2">
+              One-Off Audit
+            </button>
+          </nav>
         </div>
       </header>
 

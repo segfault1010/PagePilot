@@ -18,7 +18,14 @@ export function normalizeAndValidateUrl(raw: string): UrlValidation {
   }
 
   const hasScheme = SCHEME_PATTERN.test(trimmed);
-  const result = enforceUrlPolicy(hasScheme ? trimmed : `https://${trimmed}`);
+  const candidate = hasScheme ? trimmed : `https://${trimmed}`;
+  // Chromium can encode spaces in a host where Node rejects the URL.
+  // Check only the authority so paths and queries can still contain spaces.
+  const authority = candidate.replace(SCHEME_PATTERN, "").split(/[/?#]/, 1)[0];
+  if (!authority || /\s|%20/.test(authority)) {
+    return { ok: false, message: "Enter a valid URL without spaces in the domain." };
+  }
+  const result = enforceUrlPolicy(candidate);
 
   return result.ok
     ? { ok: true, url: result.url }

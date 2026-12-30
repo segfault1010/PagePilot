@@ -4,6 +4,8 @@ import {
   useContext,
   useEffect,
   useState,
+  useRef,
+  useMemo,
   type ReactNode,
 } from "react";
 import type { Session, SupabaseClient, User } from "@supabase/supabase-js";
@@ -17,7 +19,7 @@ export interface AuthContextValue {
   isLoading: boolean;
   isConfigured: boolean;
   signIn: (email: string, password: string) => Promise<{ error?: string }>;
-  signUp: (email: string, password: string, fullName?: string) => Promise<{ error?: string }>;
+  signUp: (email: string, password: string, fullName?: string) => Promise<{ error?: string; confirmationRequired?: boolean }>;
   signOut: () => Promise<void>;
   refreshWorkspace: () => Promise<void>;
 }
@@ -35,19 +37,27 @@ export function AuthProvider({ children, client: injectedClient }: AuthProviderP
   const [workspace, setWorkspace] = useState<WorkspaceContext | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
-  const supabase = injectedClient !== undefined ? injectedClient : getSupabaseClient();
+  const supabase = useMemo(
+    () => injectedClient !== undefined ? injectedClient : getSupabaseClient(),
+    [injectedClient],
+  );
+  const pending = useRef<AbortController | null>(null);
   const isConfigured = Boolean(supabase) || isSupabaseConfigured();
 
   const fetchWorkspace = useCallback(async (token: string) => {
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
     try {
       const res = await fetch("/api/workspace/me", {
+        signal: controller.signal,
         headers: {
           Authorization: `Bearer ${token}`,
         },
       });
       if (res.ok) {
         const data = await res.json();
-        if (data && data.workspace) {
+        if (!controller.signal.aborted && data?.workspace) {
           setWorkspace(data.workspace);
         }
       }
@@ -64,36 +74,39 @@ export function AuthProvider({ children, client: injectedClient }: AuthProviderP
 
     let isMounted = true;
 
-    supabase.auth.getSession().then(({ data: { session: initialSession } }) => {
-      if (!isMounted) return;
-      setSession(initialSession);
-      setUser(initialSession?.user ?? null);
-      if (initialSession?.access_token) {
-        fetchWorkspace(initialSession.access_token).finally(() => {
-          if (isMounted) setIsLoading(false);
+    let receivedEvent = false;
+    let current: Session | null | undefined;
+    function applySession(next: Session | null) {
+      if (!isMounted || (current !== undefined && current?.access_token === next?.access_token)) return;
+      if (current?.user.id !== next?.user.id) setWorkspace(null);
+      current = next;
+      setSession(next);
+      setUser(next?.user ?? null);
+      pending.current?.abort();
+      if (next) {
+        void fetchWorkspace(next.access_token).finally(() => {
+          if (isMounted && current === next) setIsLoading(false);
         });
       } else {
         setIsLoading(false);
       }
-    }).catch(() => {
-      if (isMounted) setIsLoading(false);
-    });
+    }
 
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, currentSession) => {
-      if (!isMounted) return;
-      setSession(currentSession);
-      setUser(currentSession?.user ?? null);
-      if (currentSession?.access_token) {
-        fetchWorkspace(currentSession.access_token);
-      } else {
-        setWorkspace(null);
-      }
+    // The initial auth event and getSession may both describe the same
+    // session. Never let a late initial read overwrite a newer auth event.
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, next) => {
+      receivedEvent = true;
+      applySession(next);
+    });
+    void supabase.auth.getSession().then(({ data }) => {
+      if (!receivedEvent) applySession(data.session);
+    }).catch(() => {
+      if (!receivedEvent) applySession(null);
     });
 
     return () => {
       isMounted = false;
+      pending.current?.abort();
       subscription.unsubscribe();
     };
   }, [supabase, fetchWorkspace]);
@@ -104,20 +117,17 @@ export function AuthProvider({ children, client: injectedClient }: AuthProviderP
         return { error: "Authentication is not configured." };
       }
       try {
-        const { data, error } = await supabase.auth.signInWithPassword({
+        const { error } = await supabase.auth.signInWithPassword({
           email,
           password,
         });
         if (error) return { error: error.message };
-        if (data.session?.access_token) {
-          await fetchWorkspace(data.session.access_token);
-        }
         return {};
       } catch (err: any) {
         return { error: err.message || "Failed to sign in." };
       }
     },
-    [supabase, fetchWorkspace],
+    [supabase],
   );
 
   const signUp = useCallback(
@@ -125,7 +135,7 @@ export function AuthProvider({ children, client: injectedClient }: AuthProviderP
       email: string,
       password: string,
       fullName?: string,
-    ): Promise<{ error?: string }> => {
+    ): Promise<{ error?: string; confirmationRequired?: boolean }> => {
       if (!supabase) {
         return { error: "Authentication is not configured." };
       }
@@ -142,15 +152,12 @@ export function AuthProvider({ children, client: injectedClient }: AuthProviderP
             : undefined,
         });
         if (error) return { error: error.message };
-        if (data.session?.access_token) {
-          await fetchWorkspace(data.session.access_token);
-        }
-        return {};
+        return { confirmationRequired: !data.session };
       } catch (err: any) {
         return { error: err.message || "Failed to sign up." };
       }
     },
-    [supabase, fetchWorkspace],
+    [supabase],
   );
 
   const signOut = useCallback(async () => {
@@ -158,6 +165,7 @@ export function AuthProvider({ children, client: injectedClient }: AuthProviderP
     try {
       await supabase.auth.signOut();
     } finally {
+      pending.current?.abort();
       setUser(null);
       setSession(null);
       setWorkspace(null);

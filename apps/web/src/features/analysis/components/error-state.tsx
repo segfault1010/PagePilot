@@ -91,12 +91,12 @@ export function ErrorState({
   onEditUrl: () => void;
 }) {
   const copy = COPY[error.code] ?? FALLBACK_COPY;
-  const retryRef = useRef<HTMLButtonElement>(null);
+  const actionRef = useRef<HTMLButtonElement>(null);
 
   // Move focus to the primary recovery action so keyboard and screen-reader
   // users can act immediately after the failure is announced.
   useEffect(() => {
-    retryRef.current?.focus({ preventScroll: true });
+    actionRef.current?.focus({ preventScroll: true });
   }, []);
 
   return (
@@ -121,20 +121,23 @@ export function ErrorState({
       </div>
       {url && (
         <p className="mt-8 break-all rounded-lg border border-neutral-800 bg-neutral-900 px-4 py-3 text-sm text-neutral-300">
-          <span className="text-neutral-500">URL: </span>
+          <span className="text-neutral-400">URL: </span>
           {url}
         </p>
       )}
       <div className="mt-8 flex flex-col justify-center gap-3 sm:flex-row">
+        {error.retryable && (
+          <button
+            ref={actionRef}
+            type="button"
+            onClick={onRetry}
+            className="h-11 w-full rounded-lg bg-white px-6 text-sm font-semibold text-neutral-950 transition-colors hover:bg-neutral-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 focus-visible:ring-offset-2 focus-visible:ring-offset-neutral-950 sm:w-auto"
+          >
+            Try again
+          </button>
+        )}
         <button
-          ref={retryRef}
-          type="button"
-          onClick={onRetry}
-          className="h-11 w-full rounded-lg bg-white px-6 text-sm font-semibold text-neutral-950 transition-colors hover:bg-neutral-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 focus-visible:ring-offset-2 focus-visible:ring-offset-neutral-950 sm:w-auto"
-        >
-          Try again
-        </button>
-        <button
+          ref={error.retryable ? undefined : actionRef}
           type="button"
           onClick={onEditUrl}
           className="h-11 w-full rounded-lg border border-neutral-700 px-6 text-sm font-semibold text-neutral-200 transition-colors hover:border-neutral-500 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 focus-visible:ring-offset-2 focus-visible:ring-offset-neutral-950 sm:w-auto"
@@ -145,7 +148,7 @@ export function ErrorState({
       {/* Server envelope messages are sanitized product copy (never provider
           or network internals), so they're safe to show as a footnote. */}
       {error.message !== "" && (
-        <p className="mt-6 text-xs leading-5 text-neutral-600">
+        <p className="mt-6 text-xs leading-5 text-neutral-400">
           {error.message}
         </p>
       )}

@@ -31,7 +31,7 @@ export function ScoreRing({ score }: { score: number }) {
           strokeWidth={STROKE}
           strokeLinecap="round"
           strokeDasharray={`${dash} ${CIRCUMFERENCE - dash}`}
-          className="stroke-white"
+          className="stroke-indigo-400"
         />
       </svg>
       <div
@@ -41,7 +41,7 @@ export function ScoreRing({ score }: { score: number }) {
         <span className="text-4xl font-semibold tabular-nums text-white">
           {clamped}
         </span>
-        <span className="text-xs text-neutral-500">/ 100</span>
+        <span className="text-xs text-neutral-400">/ 100</span>
       </div>
     </div>
   );

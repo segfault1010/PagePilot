@@ -20,6 +20,8 @@ export function AuthModal({
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  const [confirmation, setConfirmation] = useState(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const emailInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -28,20 +30,32 @@ export function AuthModal({
   }, [initialMode, isOpen]);
 
   useEffect(() => {
-    if (isOpen) {
-      setTimeout(() => emailInputRef.current?.focus(), 50);
+    if (!isOpen) {
+      setPassword("");
+      setConfirmation(false);
+      return;
     }
-  }, [isOpen, mode]);
-
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && isOpen) {
-        onClose();
-      }
+    const trigger = document.activeElement;
+    emailInputRef.current?.focus();
+    return () => {
+      if (trigger instanceof HTMLElement) trigger.focus();
     };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen]);
+
+  function handleKeyDown(event: React.KeyboardEvent) {
+    if (event.key === "Escape") onClose();
+    if (event.key !== "Tab") return;
+    const controls = dialogRef.current?.querySelectorAll<HTMLElement>(
+      "button:enabled, input:enabled",
+    );
+    if (!controls?.length) return;
+    const first = controls[0];
+    const last = controls[controls.length - 1];
+    if (event.shiftKey ? event.target === first : event.target === last) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+    }
+  }
 
   if (!isOpen) return null;
 
@@ -62,6 +76,10 @@ export function AuthModal({
         const result = await signUp(email, password, fullName || undefined);
         if (result.error) {
           setError(result.error);
+        } else if (result.confirmationRequired) {
+          setPassword("");
+          setMode("signin");
+          setConfirmation(true);
         } else {
           onClose();
         }
@@ -73,6 +91,8 @@ export function AuthModal({
 
   return (
     <div
+      ref={dialogRef}
+      onKeyDown={handleKeyDown}
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
@@ -86,7 +106,7 @@ export function AuthModal({
       />
 
       {/* Modal Card */}
-      <div className="relative w-full max-w-md rounded-2xl border border-neutral-800 bg-neutral-900 p-6 shadow-2xl transition-all sm:p-8">
+      <div className="relative max-h-full w-full max-w-md overflow-y-auto rounded-2xl border border-neutral-800 bg-neutral-900 p-6 shadow-2xl transition-all sm:p-8">
         <button
           type="button"
           onClick={onClose}
@@ -121,6 +141,7 @@ export function AuthModal({
             role="tab"
             aria-selected={mode === "signup"}
             onClick={() => {
+              setConfirmation(false);
               setMode("signup");
               setError(null);
             }}
@@ -146,6 +167,11 @@ export function AuthModal({
             : "Sign up to track monitored pages and retain audit history."}
         </p>
 
+        {confirmation && (
+          <p role="status" className="mt-4 text-sm text-teal-200">
+            Check your email for a confirmation link before signing in.
+          </p>
+        )}
         {error && (
           <div
             role="alert"
@@ -167,6 +193,7 @@ export function AuthModal({
               <input
                 id="auth-fullname"
                 type="text"
+                autoComplete="name"
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
                 placeholder="Alex Growth"
@@ -186,6 +213,7 @@ export function AuthModal({
               ref={emailInputRef}
               id="auth-email"
               type="email"
+              autoComplete="email"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
@@ -204,6 +232,7 @@ export function AuthModal({
             <input
               id="auth-password"
               type="password"
+              autoComplete={mode === "signin" ? "current-password" : "new-password"}
               required
               minLength={6}
               value={password}
@@ -220,7 +249,7 @@ export function AuthModal({
           >
             {isSubmitting ? (
               <span className="flex items-center gap-2">
-                <svg className="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none">
+                <svg className="h-4 w-4 motion-safe:animate-spin" viewBox="0 0 24 24" fill="none">
                   <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                   <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
                 </svg>

@@ -16,7 +16,7 @@ export function TopProblems({
       >
         Top problems
       </h2>
-      <p className="mt-2 max-w-2xl text-sm leading-6 text-neutral-500">
+      <p className="mt-2 max-w-2xl text-sm leading-6 text-neutral-400">
         The three highest-priority issues identified by the audit.
       </p>
       <ol className="mt-5 grid grid-cols-1 gap-4 lg:grid-cols-3">

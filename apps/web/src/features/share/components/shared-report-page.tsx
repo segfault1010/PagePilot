@@ -59,7 +59,7 @@ export function SharedReportPage({ token, onNavigateHome }: SharedReportPageProp
       <div className="min-h-screen bg-neutral-950 text-white">
         <SharedHeader onHome={handleGoHome} />
         <main className="mx-auto max-w-4xl px-6 py-24 text-center">
-          <div className="inline-block h-8 w-8 animate-spin rounded-full border-2 border-neutral-700 border-t-white" />
+          <div className="inline-block h-8 w-8 motion-safe:animate-spin rounded-full border-2 border-neutral-700 border-t-white" />
           <p className="mt-4 text-sm text-neutral-400">
             Loading shared audit report...
           </p>

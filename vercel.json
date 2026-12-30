@@ -1,13 +1,17 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "vite",
-  "buildCommand": "pnpm --filter @pagepilot/web build",
+  "buildCommand": "pnpm build",
   "devCommand": "pnpm --filter @pagepilot/web dev --port $PORT",
   "outputDirectory": "apps/web/dist",
   "rewrites": [
     {
       "source": "/api/:path*",
       "destination": "/api/analyze"
+    },
+    {
+      "source": "/shared/reports/:token",
+      "destination": "/index.html"
     }
   ],
   "functions": {
@@ -19,7 +23,10 @@
     {
       "source": "/api/(.*)",
       "headers": [
-        { "key": "Cache-Control", "value": "no-store" }
+        {
+          "key": "Cache-Control",
+          "value": "no-store"
+        }
       ]
     }
   ]

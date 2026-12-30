@@ -6,11 +6,12 @@
   "packageManager": "pnpm@11.10.0",
   "scripts": {
     "dev": "pnpm --filter @pagepilot/web dev",
-    "build": "pnpm --filter @pagepilot/web build",
+    "build": "pnpm build:api && pnpm --filter @pagepilot/web build",
     "test": "vitest run --pool=threads",
     "typecheck": "tsc -b",
     "verify:gemini": "node scripts/verify-gemini.mjs",
-    "verify:supabase": "node scripts/verify-supabase-auth-runtime.mjs"
+    "verify:supabase": "node scripts/verify-supabase-auth-runtime.mjs",
+    "build:api": "node scripts/build-api.mjs"
   },
   "dependencies": {
     "@pagepilot/api": "workspace:*",

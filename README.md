@@ -8,40 +8,19 @@ PagePilot audits any public landing page URL and returns a structured UX report 
 
 ## Architecture
 
-Single Vercel project — no monorepo, no database, no auth:
+PagePilot runs as a pnpm workspace in a single Vercel project.
 
-```
-/
-  api/analyze.ts                 # Thin Vercel Node entry (→ src/server/http/app)
-  src/
-    client/                      # Vite + React + Tailwind (ESM)
-      App.tsx
-      features/analysis/
-        api.ts                   # Same-origin POST /api/analyze client
-        components/
-        labels.ts
-        url-validation.ts
-    server/
-      http/app.ts                # Express app + validation + rate limit
-      fetch/safe-fetch.ts        # SSRF-safe pinned fetch
-      fetch/ip-policy.ts         # Global-unicast allowlist (ipaddr.js)
-      fetch/resolver.ts          # DNS lookup (all records)
-      extract/page-snapshot.ts   # Cheerio snapshot (bounded)
-      extract/deterministic-checks.ts
-      ai/gemini-auditor.ts       # Plain fetch adapter, no SDK
-      ai/audit-input.ts          # Bounded evidence pack (never HTML)
-      schemas/audit.ts           # Strict Zod gate + wire/domain split
-      scoring/score-report.ts    # 60/40 blending, overallScore
-    shared/
-      audit-types.ts             # Single Zod contract (request/report/error)
-      url-policy.ts              # http/https, no creds, 80/443 only
-      sample-report.ts           # Labeled preview fixture (landing only)
-  vite.config.ts
-  vercel.json                    # vite build, /api rewrite, maxDuration, no-store
-```
+- `apps/web` contains the React frontend, anonymous audits and authenticated workspace.
+- `apps/api` serves Express routes for audits, projects, sharing and integrations.
+- `packages/contracts` contains shared schemas and URL policy.
+- `packages/audit-engine` handles fetching, extraction, deterministic checks, Gemini and scoring.
+- `packages/workflows` coordinates audits and alerts.
+- `supabase` contains database migrations. See [current status](docs/STATUS.md) for verification boundaries.
+
+The Vercel entry at `api/analyze.ts` loads compiled JavaScript from `apps/api/dist`. Run `pnpm build:api` after server changes when using Vercel locally. Only `apps/web/dist` is served as static content.
 
 **Key boundaries:**
-- `src/shared` is the only client/server shared code.
+- `packages/contracts/src` is the only client/server shared code.
 - `GEMINI_API_KEY` / `GEMINI_MODEL` are server-only (never `VITE_*`, never imported by client).
 - Raw HTML, upstream headers, DNS/IP details, and provider errors never reach the browser.
 
@@ -49,10 +28,10 @@ Single Vercel project — no monorepo, no database, no auth:
 
 ## Local Setup
 
-**Requirements:** Node 20+, npm
+**Requirements:** Node 24 and pnpm 11
 
 ```bash
-npm install
+pnpm install --frozen-lockfile
 cp .env.example .env   # fill GEMINI_API_KEY
 ```
 
@@ -71,7 +50,7 @@ GEMINI_MODEL=          # optional, defaults to gemini-3.6-flash; supports gemini
 
 | Variable | Scope | Notes |
 |---|---|---|
-| `GEMINI_API_KEY` | server-only | Required. Missing → 503. Read only in `src/server/ai/gemini-auditor.ts`. |
+| `GEMINI_API_KEY` | server-only | Required. Missing → 503. Read only in `packages/audit-engine/src/ai/gemini-auditor.ts`. |
 | `GEMINI_MODEL` | server-only | Optional override. Defaults to `gemini-3.6-flash`; supports `gemini-3.7-flash` (thinkingLevel low). Must support `responseJsonSchema`. |
 
 **Production:** set both as server-side Environment Variables in Vercel Dashboard (Project → Settings → Environment Variables). Do not expose via `VITE_*`.
@@ -83,6 +62,7 @@ GEMINI_MODEL=          # optional, defaults to gemini-3.6-flash; supports gemini
 **Recommended (exercises deployed routing):**
 
 ```bash
+pnpm build:api
 vercel dev          # Vite + /api/analyze under one origin, same as production
 # then open http://localhost:3000 (port printed by vercel dev)
 ```
@@ -90,7 +70,7 @@ vercel dev          # Vite + /api/analyze under one origin, same as production
 **Vite only (frontend without API):**
 
 ```bash
-npm run dev         # http://localhost:5173
+pnpm dev         # http://localhost:5173
 ```
 
 ---
@@ -98,11 +78,11 @@ npm run dev         # http://localhost:5173
 ## Testing
 
 ```bash
-npm run typecheck   # tsc -b (strict)
-npm test            # vitest run (19 suites, 216 tests)
-npm run build       # tsc -b && vite build → dist/
-npm audit           # 0 vulnerabilities expected
-npm run verify:gemini  # One real Gemini call via vercel dev on :3210, using .env key;
+pnpm typecheck   # tsc -b (strict)
+pnpm --filter @pagepilot/api exec playwright install chromium --only-shell
+pnpm test           # includes browser smoke tests against public pages
+pnpm build          # server bundle, startup check and frontend build
+pnpm verify:gemini  # One real Gemini call via vercel dev on :3210, using .env key;
                        # validates full report contract, prints sanitized diagnostics only
 ```
 
@@ -114,8 +94,9 @@ Tests cover: URL validation, SSRF/IP policy, redirects, extraction, deterministi
 
 Single Vercel project (`page-pilot`):
 
-- **Build:** `npm run build` → `dist/` (vite)
-- **Output:** `dist/`
+- **Build:** `pnpm build`
+- **Output:** `apps/web/dist/`
+- **Shared reports:** `/shared/reports/:token` loads `/index.html` for client routing.
 - **Function:** `api/analyze.ts` (`maxDuration: 30`, Node 24.x)
 - **Rewrite:** `/api/:path*` → `/api/analyze` ensures unknown `/api/*` routes return the stable JSON error envelope, not Vercel's HTML 404.
 - **Headers:** `Cache-Control: no-store` on `/api/*`
@@ -134,7 +115,7 @@ Expect `200` with `{ report: { overallScore, scoreConfidence, categories[7], top
 
 ## Security Boundary
 
-**URL policy (shared):** absolute `http:`/`https:` only, no credentials, ports `80`/`443` only (`src/shared/url-policy.ts`).
+**URL policy (shared):** absolute `http:`/`https:` only, no credentials, ports `80`/`443` only (`packages/contracts/src/url-policy.ts`).
 
 **Destination policy (server):** every hostname resolved via `dns.lookup(all:true)`; all returned addresses checked with `ipaddr.js` — only global unicast (`unicast`) is allowed. Loopback, unspecified, RFC1918, CGNAT (100.64/10), link-local/metadata (169.254/16, 169.254.169.254), multicast, reserved/benchmark, IPv6 loopback/link-local/unique-local, IPv4-mapped, 6to4, Teredo are rejected. Mixed safe/unsafe records reject the whole destination. Hostname strings are never trusted — only resolved IPs.
 
@@ -147,7 +128,7 @@ Expect `200` with `{ report: { overallScore, scoreConfidence, categories[7], top
 ## Report & Scoring
 
 - **Seven categories:** `clarity` 18%, `visualHierarchy` 15%, `ctaEffectiveness` 15%, `copy` 12%, `accessibility` 15%, `mobileUx` 10%, `trustCredibility` 15%.
-- **Deterministic signals** (`src/server/extract/deterministic-checks.ts`): stable IDs (`title.present`, `headings.order`, ...), category, `pass|warn|unknown`, bounded weight, evidence. `unknown` never penalizes scoring.
+- **Deterministic signals** (`packages/audit-engine/src/extract/deterministic-checks.ts`): stable IDs (`title.present`, `headings.order`, ...), category, `pass|warn|unknown`, bounded weight, evidence. `unknown` never penalizes scoring.
 - **Per-category baseline:** weighted `pass=1, warn=0.5` over applicable signals only; unknowns excluded from numerator and denominator.
 - **Blending:** when applicable weight covers ≥ 40% of emitted weight, `categoryScore = round(0.60 × Gemini + 0.40 × baseline)` → confidence `blended`, else Gemini score alone → `ai-led`. Report `scoreConfidence` is `blended` only when every category blended.
 - **overallScore:** weighted sum of final post-blend category scores, rounded 0–100, computed server-side only. The model never provides overallScore.
@@ -165,7 +146,7 @@ Expect `200` with `{ report: { overallScore, scoreConfidence, categories[7], top
 
 ## Rate Limit / Cost Protection
 
-Lightweight per-IP throttle in `src/server/http/app.ts`: 5 requests per 10 minutes per warm function instance. Uses `x-forwarded-for` (first entry) → `x-real-ip` → `req.ip` → `socket.remoteAddress`. Exceeding returns `429 RATE_LIMITED` (`retryable:true`). The map lives per `createApp()` instance — one per warm Lambda — so cold starts reset counters. Tests reuse per-app isolation; live 429 is exercised via unit coverage rather than forcing production traffic.
+Lightweight per-IP throttle in `apps/api/src/http/app.ts`: 5 requests per 10 minutes per warm function instance. Uses `x-forwarded-for` (first entry) → `x-real-ip` → `req.ip` → `socket.remoteAddress`. Exceeding returns `429 RATE_LIMITED` (`retryable:true`). The map lives per `createApp()` instance — one per warm Lambda — so cold starts reset counters. Tests reuse per-app isolation; live 429 is exercised via unit coverage rather than forcing production traffic.
 
 ---
 

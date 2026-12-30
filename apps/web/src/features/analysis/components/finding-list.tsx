@@ -9,7 +9,7 @@ import { Badge, SEVERITY_TONE } from "./badge";
 export function FindingList({ findings }: { findings: Finding[] }) {
   if (findings.length === 0) {
     return (
-      <p className="mt-4 rounded-lg border border-dashed border-neutral-800 px-3.5 py-3 text-sm leading-6 text-neutral-500">
+      <p className="mt-4 rounded-lg border border-dashed border-neutral-800 px-3.5 py-3 text-sm leading-6 text-neutral-400">
         No significant issues detected from the available evidence.
       </p>
     );
@@ -27,10 +27,10 @@ export function FindingList({ findings }: { findings: Finding[] }) {
               {SEVERITY_LABELS[finding.severity]}
             </Badge>
           </div>
-          <p className="mt-1 text-xs leading-5 text-neutral-500">
+          <p className="mt-1 text-xs leading-5 text-neutral-400">
             {finding.evidence}
           </p>
-          <p className="mt-1.5 text-xs text-neutral-600">
+          <p className="mt-1.5 text-xs text-neutral-400">
             {BASIS_LABELS[finding.basis]}
           </p>
           <p className="mt-2 border-l-2 border-neutral-800 pl-3 text-xs leading-5 text-neutral-300">

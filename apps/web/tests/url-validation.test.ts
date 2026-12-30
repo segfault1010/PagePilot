@@ -33,3 +33,10 @@ describe("normalizeAndValidateUrl", () => {
     expect(normalizeAndValidateUrl("not a url").ok).toBe(false);
   });
 });
+
+it("rejects spaces in the hostname while preserving paths with spaces", () => {
+  expect(normalizeAndValidateUrl("https://not%20valid.example").ok).toBe(false);
+  expect(normalizeAndValidateUrl("example.com/about us")).toEqual({
+    ok: true, url: "https://example.com/about%20us",
+  });
+});

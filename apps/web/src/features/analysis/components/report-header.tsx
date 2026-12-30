@@ -23,7 +23,7 @@ export function ReportHeader({ report }: { report: Report }) {
       <div className="flex flex-col items-center gap-5 sm:flex-row sm:gap-7">
         <ScoreRing score={report.overallScore} />
         <div className="min-w-0 flex-1 text-center sm:text-left">
-          <p className="break-all text-xs leading-5 text-neutral-500">
+          <p className="break-all text-xs leading-5 text-neutral-400">
             {report.source.finalUrl}
           </p>
           <p className="mt-1 text-lg font-semibold tracking-tight text-neutral-50">
@@ -42,7 +42,7 @@ export function ReportHeader({ report }: { report: Report }) {
               {CONFIDENCE_LABELS[report.scoreConfidence]}
             </Badge>
             {/* Metadata, deliberately quiet next to the confidence badge. */}
-            <span className="text-[11px] leading-5 text-neutral-700">
+            <span className="text-[11px] leading-5 text-neutral-400">
               Analyzed {formatDateTime(report.source.analyzedAt)}
             </span>
           </div>
@@ -63,7 +63,7 @@ export function ReportHeader({ report }: { report: Report }) {
       </div>
 
       {redirected && (
-        <p className="mt-2.5 break-all text-xs text-neutral-600">
+        <p className="mt-2.5 break-all text-xs text-neutral-400">
           Redirected from {report.source.requestedUrl}
         </p>
       )}

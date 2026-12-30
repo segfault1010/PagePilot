@@ -14,7 +14,7 @@ export function QuickWins({ quickWins }: { quickWins: Recommendation[] }) {
       >
         Quick wins
       </h2>
-      <p className="mt-2 max-w-2xl text-sm leading-6 text-neutral-500">
+      <p className="mt-2 max-w-2xl text-sm leading-6 text-neutral-400">
         Low-effort fixes that improve the experience fastest.
       </p>
       <ol className="mt-5 divide-y divide-neutral-800 rounded-xl border border-neutral-800 bg-neutral-900">
@@ -34,7 +34,7 @@ export function QuickWins({ quickWins }: { quickWins: Recommendation[] }) {
                 {win.detail}
               </p>
               {win.category && (
-                <p className="mt-1.5 text-xs uppercase tracking-wide text-neutral-600">
+                <p className="mt-1.5 text-xs uppercase tracking-wide text-neutral-400">
                   {CATEGORY_LABELS[win.category]}
                 </p>
               )}

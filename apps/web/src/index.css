@@ -38,3 +38,93 @@ body {
     }
   }
 }
+
+@theme {
+  --color-neutral-950: #090a12;
+  --color-neutral-900: #13141f;
+  --color-neutral-800: #292b3b;
+  --color-neutral-700: #434658;
+  --color-neutral-400: #aaadc1;
+  --color-neutral-300: #cacddb;
+}
+
+button:enabled, summary { cursor: pointer; }
+:focus-visible { outline: 2px solid #b4abff; outline-offset: 4px; }
+
+.audit-hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding-block: clamp(3rem, 6vw, 6rem);
+  text-align: center;
+  background: radial-gradient(ellipse at 50% 10%, #4934a536, transparent 68%);
+}
+.audit-hero::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(#aba2ff38 1px, transparent 1px) center / 24px 24px;
+  mask-image: linear-gradient(transparent, black 25%, transparent 95%);
+  z-index: -1;
+}
+.flight {
+  position: absolute;
+  width: min(100%, 1500px);
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.flight > path { opacity: .55; }
+.audit-hero h1 {
+  font-size: clamp(2.1rem, 5.5vw, 4.9rem);
+  letter-spacing: -.06em;
+  line-height: 1.06;
+}
+.audit-input {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: .75rem;
+  align-items: center;
+  padding: .5rem .5rem .5rem 1.2rem;
+  border: 1px solid #54516f;
+  border-radius: 1rem;
+  background: #151623;
+  color: #abb0c8;
+  box-shadow: 0 0 0 5px #9285ff0c, 0 12px 48px #6251ed20;
+}
+.audit-input:focus-within { border-color: #b1a6ff; }
+.audit-input:has([aria-invalid]) { border-color: #fda4af; }
+.audit-input input { min-width: 0; height: 3rem; color: white; outline: none; scroll-margin: 35vh; }
+.audit-input input::placeholder { color: #9da1b8; }
+.audit-input button {
+  display: flex;
+  gap: .8rem;
+  align-items: center;
+  justify-content: center;
+  padding: 0 1.4rem;
+  height: 3.1rem;
+  background: linear-gradient(#7964fa, #6046df);
+  border-radius: .65rem;
+  box-shadow: inset 0 1px #ffffff50;
+  color: white;
+  font-size: .94rem;
+  font-weight: 600;
+}
+.audit-input button:hover { filter: brightness(1.1); }
+.example-panel {
+  width: min(64rem, 100% - 2rem);
+  margin: auto;
+  background: linear-gradient(120deg, #191b2b, #10111b 60%);
+  border: 1px solid #303245;
+  border-radius: 1.25rem;
+  scroll-margin-top: 1rem;
+}
+@media (max-width: 960px) {
+  .flight { display: none; }
+}
+@media (max-width: 600px) {
+  .audit-input { grid-template-columns: auto 1fr; padding: .6rem; gap: .4rem; }
+  .audit-input > svg { margin-inline: .5rem; }
+  .audit-input button { grid-column: 1 / -1; }
+}

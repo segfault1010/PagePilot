@@ -8,6 +8,7 @@ import type {
   UpdateIntegrationInput,
 } from "@pagepilot/contracts";
 import {
+  createWebhookSignature,
   decryptCredentials,
   encryptCredentials,
   maskCredentialUrl,
@@ -442,7 +443,6 @@ export class SupabaseIntegrationsStore implements IntegrationsStore {
 
         if (signingSecret && signingSecret.length > 0) {
           const nowSeconds = Math.floor(Date.now() / 1000);
-          const { createWebhookSignature } = await import("./crypto.js");
           headers["X-PagePilot-Signature"] = createWebhookSignature(
             signingSecret,
             body,

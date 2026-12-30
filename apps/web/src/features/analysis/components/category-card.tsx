@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import type { CategoryReport } from "@pagepilot/contracts";
 import {
   CATEGORY_LABELS,
@@ -7,6 +8,18 @@ import { Badge, SEVERITY_TONE } from "./badge";
 import { FindingList } from "./finding-list";
 
 export function CategoryCard({ category }: { category: CategoryReport }) {
+  const paragraph = useRef<HTMLParagraphElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [clipped, setClipped] = useState(false);
+
+  useEffect(() => {
+    const node = paragraph.current;
+    if (!node || expanded || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => setClipped(node.scrollHeight > node.clientHeight));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [expanded, category.explanation]);
+
   const findingCount = category.findings.length;
 
   return (
@@ -27,7 +40,7 @@ export function CategoryCard({ category }: { category: CategoryReport }) {
         aria-hidden="true"
       >
         <div
-          className="h-full rounded-full bg-white"
+          className="h-full rounded-full bg-indigo-400"
           style={{ width: `${category.score}%` }}
         />
       </div>
@@ -35,7 +48,7 @@ export function CategoryCard({ category }: { category: CategoryReport }) {
         <Badge tone={SEVERITY_TONE[category.severity]}>
           {SEVERITY_LABELS[category.severity]}
         </Badge>
-        <span className="text-xs text-neutral-600">
+        <span className="text-xs text-neutral-400">
           {findingCount === 0
             ? "No findings"
             : `${findingCount} ${findingCount === 1 ? "finding" : "findings"}`}
@@ -44,14 +57,19 @@ export function CategoryCard({ category }: { category: CategoryReport }) {
           <Badge tone="outline">Limited page signals</Badge>
         )}
       </div>
-      {/* Visually clamped for scannability; the full text remains in the
-          DOM and accessibility tree, and is shown on hover via title. */}
       <p
-        className="mt-3 line-clamp-3 text-sm leading-6 text-neutral-400"
+        ref={paragraph}
+        className={`mt-3 text-sm leading-6 text-neutral-400 ${expanded ? "" : "line-clamp-3"}`}
         title={category.explanation}
       >
         {category.explanation}
       </p>
+      {(clipped || expanded) && (
+        <button type="button" className="mt-2 self-start text-sm text-indigo-300"
+          aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {expanded ? "Show less" : "Read more"}
+        </button>
+      )}
       <div className="mt-auto">
         <FindingList findings={category.findings} />
       </div>

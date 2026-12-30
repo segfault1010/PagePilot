@@ -21,7 +21,7 @@ export type AnalyzeResult =
  * hardcoded hosts. Every response is schema-validated; malformed payloads
  * and network failures become predictable ApiError values.
  */
-export async function analyzeUrl(url: string): Promise<AnalyzeResult> {
+export async function analyzeUrl(url: string, signal?: AbortSignal): Promise<AnalyzeResult> {
   let response: Response;
   try {
     response = await fetch("/api/analyze", {
@@ -29,6 +29,10 @@ export async function analyzeUrl(url: string): Promise<AnalyzeResult> {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ url }),
       cache: "no-store",
+      signal: AbortSignal.any([
+        AbortSignal.timeout(35_000),
+        ...(signal ? [signal] : []),
+      ]),
     });
   } catch {
     return {

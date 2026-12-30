@@ -10,7 +10,7 @@ export function CategoryGrid({ categories }: { categories: CategoryReport[] }) {
       >
         Category scores
       </h2>
-      <p className="mt-2 max-w-2xl text-sm leading-6 text-neutral-500">
+      <p className="mt-2 max-w-2xl text-sm leading-6 text-neutral-400">
         How the page performs across the seven areas that shape landing-page
         UX.
       </p>

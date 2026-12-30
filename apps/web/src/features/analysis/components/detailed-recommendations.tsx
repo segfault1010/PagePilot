@@ -23,7 +23,7 @@ export function DetailedRecommendations({
       >
         Detailed recommendations
       </h2>
-      <p className="mt-2 max-w-2xl text-sm leading-6 text-neutral-500">
+      <p className="mt-2 max-w-2xl text-sm leading-6 text-neutral-400">
         The complete fix list for this page, ordered by priority.
       </p>
       <ol className="mt-5 space-y-4">
@@ -43,7 +43,7 @@ export function DetailedRecommendations({
                       {recommendation.title}
                     </h3>
                     {recommendation.category && (
-                      <span className="text-xs uppercase tracking-wide text-neutral-600">
+                      <span className="text-xs uppercase tracking-wide text-neutral-400">
                         {CATEGORY_LABELS[recommendation.category]}
                       </span>
                     )}

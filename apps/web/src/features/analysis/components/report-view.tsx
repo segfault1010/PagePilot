@@ -25,7 +25,7 @@ export function ReportView({
   screenshotsSlot?: React.ReactNode;
 }) {
   return (
-    <div>
+    <div className="[overflow-wrap:anywhere]">
       <ReportHeader report={report} />
 
       <TopProblems

@@ -88,4 +88,24 @@ describe("AuthModal Component", () => {
       expect(screen.getByRole("alert").textContent).toContain("Invalid login credentials");
     });
   });
+
+  it("explains email confirmation when signup returns no session", async () => {
+    const client: any = { auth: {
+      getSession: vi.fn().mockResolvedValue({ data: { session: null } }),
+      onAuthStateChange: vi.fn().mockReturnValue({
+        data: { subscription: { unsubscribe: vi.fn() } },
+      }),
+      signUp: vi.fn().mockResolvedValue({ data: { session: null }, error: null }),
+    }};
+    render(
+      <AuthProvider client={client}>
+        <AuthModal isOpen initialMode="signup" onClose={vi.fn()} />
+      </AuthProvider>,
+    );
+    fireEvent.change(screen.getByLabelText("Email address"), { target: { value: "test@example.com" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "test-password" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
+    expect((await screen.findByRole("status")).textContent).toMatch(/check your email/i);
+    expect((screen.getByLabelText("Password") as HTMLInputElement).value).toBe("");
+  });
 });

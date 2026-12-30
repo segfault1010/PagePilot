@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import type { ApiError, Report } from "@pagepilot/contracts";
 import { AnalysisLoading } from "./features/analysis/components/analysis-loading";
 import { BrandMark } from "./features/analysis/components/brand-mark";
@@ -10,8 +10,13 @@ import { AuthProvider } from "./features/auth/auth-context";
 import { AuthNav } from "./features/auth/components/auth-nav";
 
 import { useAuth } from "./features/auth/auth-context";
-import { WorkspaceShell } from "./features/workspace/components/workspace-shell";
-import { SharedReportPage } from "./features/share/components/shared-report-page";
+
+const WorkspaceShell = lazy(async () => ({
+  default: (await import("./features/workspace/components/workspace-shell")).WorkspaceShell,
+}));
+const SharedReportPage = lazy(async () => ({
+  default: (await import("./features/share/components/shared-report-page")).SharedReportPage,
+}));
 
 /**
  * Minimum time the loading view stays up. Fast API responses would
@@ -26,7 +31,7 @@ function delay(ms: number): Promise<void> {
 
 function getSharedReportToken(): string | null {
   if (typeof window === "undefined") return null;
-  const match = window.location.pathname.match(/^\/shared\/reports\/([a-zA-Z0-9_-]+)/);
+  const match = window.location.pathname.match(/^\/shared\/reports\/([a-zA-Z0-9_-]+)\/?$/);
   return match ? match[1] ?? null : null;
 }
 
@@ -45,7 +50,9 @@ export function AppContent() {
 
   useEffect(() => {
     const handlePopState = () => {
-      setSharedToken(getSharedReportToken());
+      const token = getSharedReportToken();
+      setSharedToken(token);
+      if (token) setView({ name: "landing" });
     };
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
@@ -54,19 +61,6 @@ export function AppContent() {
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [view, viewMode, sharedToken]);
-
-  // If viewing a shared report, render the dedicated public standalone view
-  if (sharedToken) {
-    return (
-      <SharedReportPage
-        token={sharedToken}
-        onNavigateHome={() => {
-          window.history.pushState({}, "", "/");
-          setSharedToken(null);
-        }}
-      />
-    );
-  }
 
   const handleAnalyze = useCallback((url: string) => {
     setDraftUrl(url);
@@ -86,13 +80,14 @@ export function AppContent() {
   }, []);
 
   useEffect(() => {
-    if (view.name !== "analyzing") return;
+    if (view.name !== "analyzing" || sharedToken) return;
     let cancelled = false;
     // The cleanup flag makes any in-flight resolution a no-op once this
     // effect is superseded, so a stale response can never overwrite the
     // state of a newer request. Explicit user action (retry button) is the
     // only way requests are re-issued — no automatic retry loops.
-    Promise.all([analyzeUrl(view.url), delay(MIN_ANALYSIS_MS)]).then(
+    const controller = new AbortController();
+    Promise.all([analyzeUrl(view.url, controller.signal), delay(MIN_ANALYSIS_MS)]).then(
       ([result]) => {
         if (cancelled) return;
         setView(
@@ -104,13 +99,29 @@ export function AppContent() {
     );
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [view]);
+  }, [view, sharedToken]);
+
+  // If viewing a shared report, render the dedicated public standalone view
+  if (sharedToken) {
+    return (
+      <SharedReportPage
+        key={sharedToken}
+        token={sharedToken}
+        onNavigateHome={() => {
+          window.history.pushState({}, "", "/");
+          setSharedToken(null);
+        }}
+      />
+    );
+  }
 
   // If user is authenticated and in workspace mode, render the Workspace Shell
   if (user && viewMode === "workspace") {
     return (
       <WorkspaceShell
+        key={user.id}
         onSwitchToOneOffAudit={() => setViewMode("one-off")}
       />
     );
@@ -205,7 +216,7 @@ function MiniHeader({
   onWorkspace?: () => void;
 }) {
   return (
-    <header className="mx-auto flex w-full max-w-5xl items-center justify-between px-6 py-6">
+    <header className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-6">
       <div className="flex items-center gap-3">
         <button
           type="button"
@@ -233,7 +244,9 @@ function MiniHeader({
 export default function App() {
   return (
     <AuthProvider>
-      <AppContent />
+      <Suspense fallback={<p role="status" className="p-12 text-center">Loading PagePilot…</p>}>
+        <AppContent />
+      </Suspense>
     </AuthProvider>
   );
 }

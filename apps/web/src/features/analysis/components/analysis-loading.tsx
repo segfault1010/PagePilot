@@ -60,7 +60,7 @@ export function AnalysisLoading({ url }: { url: string }) {
           />
         ))}
       </div>
-      <p className="mt-4 text-xs font-medium uppercase tracking-widest text-neutral-500">
+      <p className="mt-4 text-xs font-medium uppercase tracking-widest text-neutral-400">
         Step {Math.min(phaseIndex + 1, PHASES.length)} of {PHASES.length}
       </p>
       <p
@@ -72,7 +72,7 @@ export function AnalysisLoading({ url }: { url: string }) {
       <p className="mt-3 max-w-md break-all text-sm leading-6 text-neutral-400">
         Analyzing <span className="text-neutral-300">{url}</span>.
       </p>
-      <p className="mt-1 max-w-md text-sm leading-6 text-neutral-500">
+      <p className="mt-1 max-w-md text-sm leading-6 text-neutral-400">
         Analyzing the page structure and generating your UX audit. This usually
         takes a few seconds.
       </p>

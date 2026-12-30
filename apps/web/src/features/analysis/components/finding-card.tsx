@@ -35,7 +35,7 @@ export function FindingCard({
           {SEVERITY_LABELS[finding.severity]} severity
         </Badge>
         {finding.category && (
-          <span className="text-xs font-medium uppercase tracking-wide text-neutral-500">
+          <span className="text-xs font-medium uppercase tracking-wide text-neutral-400">
             {CATEGORY_LABELS[finding.category]}
           </span>
         )}
@@ -46,12 +46,12 @@ export function FindingCard({
       <p className="mt-2 text-sm leading-6 text-neutral-400">
         {finding.evidence}
       </p>
-      <p className="mb-4 mt-2.5 text-xs uppercase tracking-wide text-neutral-600">
+      <p className="mb-4 mt-2.5 text-xs uppercase tracking-wide text-neutral-400">
         {BASIS_LABELS[finding.basis]}
       </p>
       <div className="mt-auto border-t border-neutral-800 pt-4">
         <p className="text-sm leading-6 text-neutral-100">
-          <span className="mb-1 block text-xs uppercase tracking-wide text-neutral-500">
+          <span className="mb-1 block text-xs uppercase tracking-wide text-neutral-400">
             Fix
           </span>
           {finding.recommendation}

@@ -82,7 +82,7 @@ export function ObservedSignals({ signals }: { signals: DetectedSignal[] }) {
       >
         Methodology &amp; observed signals
       </h2>
-      <p className="mt-2 max-w-2xl text-sm leading-6 text-neutral-500">
+      <p className="mt-2 max-w-2xl text-sm leading-6 text-neutral-400">
         How this audit reaches its conclusions.
       </p>
 
@@ -107,7 +107,7 @@ export function ObservedSignals({ signals }: { signals: DetectedSignal[] }) {
       </dl>
 
       <div className="mt-4 rounded-xl border border-dashed border-neutral-800 px-4 py-3.5">
-        <p className="text-xs leading-5 text-neutral-500">
+        <p className="text-xs leading-5 text-neutral-400">
           This analysis reads static HTML only. It does not measure page speed,
           Core Web Vitals, exact visual contrast, real mobile rendering,
           conversion rate, or user behavior. Signals marked{" "}
@@ -117,7 +117,7 @@ export function ObservedSignals({ signals }: { signals: DetectedSignal[] }) {
       </div>
 
       {signals.length === 0 ? (
-        <p className="mt-4 rounded-xl border border-dashed border-neutral-800 px-4 py-4 text-sm leading-6 text-neutral-500">
+        <p className="mt-4 rounded-xl border border-dashed border-neutral-800 px-4 py-4 text-sm leading-6 text-neutral-400">
           No deterministic signals were collected for this analysis; the score
           reflects AI assessment of the available evidence only.
         </p>
@@ -133,7 +133,7 @@ export function ObservedSignals({ signals }: { signals: DetectedSignal[] }) {
                 key={signal.id}
                 className="flex flex-col gap-1.5 py-3.5 sm:flex-row sm:items-center sm:gap-4"
               >
-                <code className="shrink-0 text-xs text-neutral-500">
+                <code className="shrink-0 text-xs text-neutral-400">
                   {signal.id}
                 </code>
                 <SignalStatusBadge status={signal.status} />
