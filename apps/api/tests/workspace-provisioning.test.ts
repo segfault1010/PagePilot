@@ -8,6 +8,35 @@ describe("Workspace Provisioning & Idempotency", () => {
     fullName: "Sarah Growth",
   };
 
+  it("stops when membership lookup fails instead of creating a new organization", async () => {
+    const db: any = {
+      from: vi.fn().mockReturnValue({
+        select: () => ({ eq: () => ({ limit: async () => ({ data: null, error: { code: "offline" } }) }) }),
+      }),
+    };
+    await expect(resolveOrProvisionWorkspace(testUser, { db, privilegedDb: db }))
+      .rejects.toThrow("membership lookup failed");
+    expect(db.from).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not provision a membership on an unrelated slug collision", async () => {
+    const db: any = {
+      from: vi.fn((table: string) => {
+        if (table === "memberships") return {
+          select: () => ({ eq: () => ({ limit: async () => ({ data: [], error: null }) }) }),
+        };
+        if (table === "profiles") return { upsert: vi.fn() };
+        return {
+          insert: () => ({ select: () => ({ single: async () => ({ error: { code: "23505" } }) }) }),
+          select: () => ({ eq: () => ({ single: async () => ({ data: { created_by: "different-user" } }) }) }),
+        };
+      }),
+    };
+    await expect(resolveOrProvisionWorkspace(testUser, { db, privilegedDb: db }))
+      .rejects.toThrow("Unable to resolve new workspace");
+    expect(db.from.mock.calls.filter(([table]: [string]) => table === "memberships")).toHaveLength(1);
+  });
+
   it("provisions first-time user with organization and owner membership", async () => {
     let orgCreated = false;
     let memCreated = false;

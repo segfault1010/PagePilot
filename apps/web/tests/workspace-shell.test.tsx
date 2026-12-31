@@ -57,6 +57,7 @@ describe("Workspace Shell & App Integration", () => {
 
   afterEach(() => {
     cleanup();
+    vi.unstubAllGlobals();
   });
 
   it("renders anonymous landing page with one-off audit form when user is not signed in", async () => {
@@ -68,6 +69,28 @@ describe("Workspace Shell & App Integration", () => {
     expect(await screen.findByRole("button", { name: /sign in/i })).toBeTruthy();
     expect(await screen.findByRole("button", { name: /get started/i })).toBeTruthy();
     expect(screen.queryByText(/workspace/i)).toBeNull();
+  });
+
+  it("waits for workspace provisioning and recovers without signing in again", async () => {
+    mockGetSession.mockResolvedValue({
+      data: { session: { access_token: "test-token", user: { id: "u1", email: "test@example.com" } } },
+    });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({ ok: false })
+      .mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          workspace: { organization: { id: "org1", name: "Recovered" }, role: "owner" },
+          members: [],
+        }),
+      });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<App />);
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    expect(mockListProjects).not.toHaveBeenCalled();
+    fireEvent.click(retry);
+    expect(await screen.findByText("Recovered")).toBeTruthy();
+    expect(await screen.findByText("Growth Project")).toBeTruthy();
   });
 
   it("renders authenticated workspace shell when user is signed in", async () => {

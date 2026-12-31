@@ -48,6 +48,8 @@ export function AuthProvider({ children, client: injectedClient }: AuthProviderP
     pending.current?.abort();
     const controller = new AbortController();
     pending.current = controller;
+    setIsLoading(true);
+    const timeout = setTimeout(() => controller.abort(), 20_000);
     try {
       const res = await fetch("/api/workspace/me", {
         signal: controller.signal,
@@ -62,7 +64,10 @@ export function AuthProvider({ children, client: injectedClient }: AuthProviderP
         }
       }
     } catch {
-      // Graceful fallback if offline or workspace route fails
+      // The workspace gate offers retry without discarding a valid session.
+    } finally {
+      clearTimeout(timeout);
+      if (pending.current === controller) setIsLoading(false);
     }
   }, []);
 
@@ -84,9 +89,7 @@ export function AuthProvider({ children, client: injectedClient }: AuthProviderP
       setUser(next?.user ?? null);
       pending.current?.abort();
       if (next) {
-        void fetchWorkspace(next.access_token).finally(() => {
-          if (isMounted && current === next) setIsLoading(false);
-        });
+        void fetchWorkspace(next.access_token);
       } else {
         setIsLoading(false);
       }
@@ -107,6 +110,7 @@ export function AuthProvider({ children, client: injectedClient }: AuthProviderP
     return () => {
       isMounted = false;
       pending.current?.abort();
+      pending.current = null;
       subscription.unsubscribe();
     };
   }, [supabase, fetchWorkspace]);
@@ -143,13 +147,10 @@ export function AuthProvider({ children, client: injectedClient }: AuthProviderP
         const { data, error } = await supabase.auth.signUp({
           email,
           password,
-          options: fullName
-            ? {
-                data: {
-                  full_name: fullName,
-                },
-              }
-            : undefined,
+          options: {
+            emailRedirectTo: window.location.origin + "/",
+            data: fullName ? { full_name: fullName.trim() } : undefined,
+          },
         });
         if (error) return { error: error.message };
         return { confirmationRequired: !data.session };
@@ -166,6 +167,8 @@ export function AuthProvider({ children, client: injectedClient }: AuthProviderP
       await supabase.auth.signOut();
     } finally {
       pending.current?.abort();
+      sessionStorage.removeItem("pagepilot_selected_project_id");
+      sessionStorage.removeItem("pagepilot_selected_page_id");
       setUser(null);
       setSession(null);
       setWorkspace(null);

@@ -70,7 +70,11 @@ export async function resolveOrProvisionWorkspace(
     .eq("user_id", user.id)
     .limit(1);
 
-  if (!memberError && existingMemberships && existingMemberships.length > 0) {
+  // A failed or incomplete lookup is not proof that an account is new.
+  if (memberError || !Array.isArray(existingMemberships)) {
+    throw new Error("Workspace membership lookup failed.");
+  }
+  if (existingMemberships.length > 0) {
     const mem = existingMemberships[0] as any;
     const org = (Array.isArray(mem.organization) ? mem.organization[0] : mem.organization) as any;
 
@@ -98,11 +102,13 @@ export async function resolveOrProvisionWorkspace(
         role: mem.role as Role,
       };
     }
+    throw new Error("Workspace organization unavailable.");
   }
 
   // 2. No membership found -> Provision first organization and owner membership.
-  // Use privileged client if available for initial atomic onboarding.
-  const adminDb = clients.privilegedDb ?? createPrivilegedSupabaseClient() ?? db;
+  // Initial onboarding requires the server-only client.
+  const adminDb = clients.privilegedDb ?? createPrivilegedSupabaseClient();
+  if (!adminDb) throw new Error("Workspace provisioning is not configured.");
 
   const orgName = `${user.fullName || user.email.split("@")[0]}'s Workspace`;
   const orgSlug = generateSlug(user.email, user.id);
@@ -137,15 +143,16 @@ export async function resolveOrProvisionWorkspace(
   let targetOrgData: any;
 
   if (orgError) {
-    // If slug collided or org already created, find existing org
+    // Only recover a concurrent insert owned by this verified user.
+    if (orgError.code !== "23505") throw new Error("Unable to create workspace.");
     const { data: foundOrg } = await adminDb
       .from("organizations")
       .select()
       .eq("slug", orgSlug)
       .single();
 
-    if (!foundOrg) {
-      throw new Error(`Failed to provision organization: ${orgError.message}`);
+    if (!foundOrg || foundOrg.created_by !== user.id) {
+      throw new Error("Unable to resolve new workspace.");
     }
     targetOrgId = foundOrg.id;
     targetOrgData = foundOrg;

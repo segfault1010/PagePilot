@@ -41,7 +41,7 @@ type View =
   | { name: "failure"; url: string; error: ApiError };
 
 export function AppContent() {
-  const { user } = useAuth();
+  const { user, workspace, isLoading, refreshWorkspace, signOut } = useAuth();
   const [sharedToken, setSharedToken] = useState<string | null>(() => getSharedReportToken());
   const [viewMode, setViewMode] = useState<"workspace" | "one-off">("workspace");
   const [view, setView] = useState<View>({ name: "landing" });
@@ -113,6 +113,28 @@ export function AppContent() {
           setSharedToken(null);
         }}
       />
+    );
+  }
+
+  // Only start project and member requests once the first workspace exists.
+  if (user && viewMode === "workspace" && !workspace) {
+    return (
+      <main className="mx-auto flex min-h-screen max-w-lg flex-col items-center justify-center gap-5 px-6 text-center">
+        <div className="flex items-center gap-2"><BrandMark /></div>
+        {isLoading ? (
+          <p role="status">Opening your workspace…</p>
+        ) : (
+          <>
+            <h1 role="alert" className="text-xl font-semibold">We couldn’t load your workspace</h1>
+            <p className="text-neutral-300">You’re signed in. Try again or run a one-off audit while you wait.</p>
+            <div className="flex flex-wrap justify-center gap-3">
+              <button className="rounded-lg bg-indigo-600 px-4 py-2" onClick={() => void refreshWorkspace()}>Try again</button>
+              <button className="rounded-lg border border-neutral-700 px-4 py-2" onClick={() => setViewMode("one-off")}>One-Off Audit</button>
+              <button className="px-4 py-2" onClick={() => void signOut()}>Sign out</button>
+            </div>
+          </>
+        )}
+      </main>
     );
   }
 

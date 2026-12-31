@@ -117,6 +117,7 @@ The PagePilot monorepo architecture, core landing-page audit MVP, multi-tenant p
 ## 2. Quality Gates & Verification Evidence
 
 ### Post-milestone audit and deployment fixes (December 2026)
+- Supabase onboarding changes passed typecheck, build and 1,167 tests with one credential-dependent live integration test skipped. Production signup and workspace checks are tracked separately from these automated checks.
 
 - Typecheck and production build passed. The full suite passed 1,154 tests across 134 files with one live Supabase test skipped. Credential-dependent checks that return early are not evidence of live service availability.
 - Production at `1038c2f` returned HTTP 500 for an anonymous example.com audit and HTTP 404 on direct shared links. Vercel logged a missing API workspace entry. See D75 for the build fix.

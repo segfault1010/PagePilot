@@ -1444,3 +1444,7 @@ After two production HTTP 503 responses from Gemini 3.6 Flash, the public one-of
 ## D77 — Separate completion budget for one-off audits
 
 Two production audits reached the previous 22-second model cutoff. For anonymous requests the provider now gets 48 seconds total, shared by both attempts. The safe fetch still gets eight seconds. The Vercel function limit is 60 seconds and the browser timeout is 65 seconds to allow a structured timeout response to arrive. The provider default for persisted and scheduled work stays at 22 seconds.
+
+## D78 — Workspace startup after Supabase authentication
+
+The frontend sends the site origin as the signup email redirect. Production must allow that origin in Supabase Auth. The workspace waits for the authenticated membership response before requesting projects or members. If that request fails, the signed-in user can retry without resubmitting credentials. A failed membership lookup cannot trigger a new organization, and a concurrent insert may reuse only an organization created by the verified user. The privileged key stays in the server environment.
