@@ -3,9 +3,11 @@ import { useAuth } from "../auth-context";
 import { AuthModal } from "./auth-modal";
 
 export function AuthNav() {
-  const { user, workspace, signOut, isLoading } = useAuth();
+  const { user, workspace, signOut, isLoading, isConfigured } = useAuth();
   const [modalOpen, setModalOpen] = useState(false);
   const [modalMode, setModalMode] = useState<"signin" | "signup">("signin");
+
+  if (!isConfigured) return null;
 
   if (isLoading) {
     return (

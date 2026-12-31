@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthProvider } from "../src/features/auth/auth-context";
+import { AuthNav } from "../src/features/auth/components/auth-nav";
 import { AuthModal } from "../src/features/auth/components/auth-modal";
 import { resetSupabaseClient } from "../src/features/auth/supabase-client";
 
@@ -15,6 +16,13 @@ describe("Auth Configuration in UI", () => {
     cleanup();
     resetSupabaseClient();
     vi.unstubAllEnvs();
+  });
+
+  it("does not offer sign-in or registration when both are unavailable", () => {
+    vi.stubEnv("VITE_SUPABASE_URL", "");
+    vi.stubEnv("VITE_SUPABASE_ANON_KEY", "");
+    render(<AuthProvider client={null}><AuthNav /></AuthProvider>);
+    expect(screen.queryByRole("button", { name: /sign in|get started/i })).toBeNull();
   });
 
   it("shows 'Authentication is not configured.' error when env vars are missing and user submits modal", async () => {

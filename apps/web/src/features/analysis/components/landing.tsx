@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useAuth } from "../../auth/auth-context";
 import { AuthNav } from "../../auth/components/auth-nav";
 import { CATEGORY_LABELS } from "../labels";
 import { sampleReport } from "../sample-report";
@@ -79,13 +80,14 @@ export function Landing({ initialUrl, onAnalyze }: {
   initialUrl: string;
   onAnalyze: (url: string) => void;
 }) {
+  const { isConfigured } = useAuth();
   return (
     <div className="min-h-screen">
       <header className="border-b border-white/10">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-5 sm:px-8">
           <a href="/" aria-label="PagePilot home" className="flex items-center gap-2 max-[360px]:[&>span]:hidden"><BrandMark /></a>
           <div className="flex items-center gap-8">
-            <a className="hidden text-sm text-neutral-300 hover:text-white md:block" href="#example">Sample report</a>
+            <a className={`text-sm text-neutral-300 hover:text-white ${isConfigured ? "hidden md:block" : ""}`} href="#example">Sample report</a>
             <AuthNav />
           </div>
         </div>
