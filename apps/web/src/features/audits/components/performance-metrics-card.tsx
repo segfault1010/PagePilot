@@ -102,6 +102,11 @@ export function PerformanceMetricsCard({
       })
       .catch((err) => {
         if (!isMounted) return;
+        // A manual report can exist without this optional measurement.
+        if (err?.status === 404 && err?.code === "NOT_FOUND") {
+          setData(null);
+          return;
+        }
         setError(
           err instanceof Error
             ? err.message
@@ -217,7 +222,7 @@ export function PerformanceMetricsCard({
           >
             <span className="h-7 w-7 animate-spin rounded-full border-2 border-emerald-400 border-t-transparent" />
             <p className="mt-3 text-xs text-neutral-400">
-              Measuring page performance via PageSpeed Insights...
+              Loading saved performance measurements…
             </p>
           </div>
         ) : error ? (
@@ -238,7 +243,7 @@ export function PerformanceMetricsCard({
               No performance metrics recorded for this audit.
             </p>
             <p className="mt-1 text-[11px] text-neutral-500">
-              Performance analysis runs automatically during workspace and scheduled audits.
+              The UX score does not include measured page speed.
             </p>
           </div>
         ) : currentResult?.status === "failed" ? (

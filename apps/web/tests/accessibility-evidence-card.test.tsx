@@ -20,6 +20,17 @@ describe("AccessibilityEvidenceCard Component", () => {
     vi.clearAllMocks();
   });
 
+  it("shows an empty state for missing evidence and keeps server errors visible", async () => {
+    vi.mocked(auditsApi.fetchAuditAccessibility)
+      .mockRejectedValueOnce({ status: 404, code: "NOT_FOUND" })
+      .mockRejectedValueOnce(new Error("Server unavailable"));
+    const { rerender } = render(<AccessibilityEvidenceCard projectId="p" pageId="m" auditRunId="one" />);
+    expect(await screen.findByTestId("accessibility-empty-state")).toBeTruthy();
+    expect(screen.queryByTestId("accessibility-error")).toBeNull();
+    rerender(<AccessibilityEvidenceCard projectId="p" pageId="m" auditRunId="two" />);
+    expect(await screen.findByTestId("accessibility-error")).toBeTruthy();
+  });
+
   const sampleMobileResult: PageAccessibilityResult = {
     id: "770e8400-e29b-41d4-a716-446655440001",
     auditRunId: "770e8400-e29b-41d4-a716-446655440002",

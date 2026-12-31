@@ -17,6 +17,17 @@ describe("PerformanceMetricsCard Component", () => {
     vi.clearAllMocks();
   });
 
+  it("shows an empty state for missing evidence and keeps server errors visible", async () => {
+    vi.mocked(auditsApi.fetchAuditPerformance)
+      .mockRejectedValueOnce({ status: 404, code: "NOT_FOUND" })
+      .mockRejectedValueOnce(new Error("Server unavailable"));
+    const { rerender } = render(<PerformanceMetricsCard projectId="p" pageId="m" auditRunId="one" />);
+    expect(await screen.findByTestId("performance-empty")).toBeTruthy();
+    expect(screen.queryByTestId("performance-error")).toBeNull();
+    rerender(<PerformanceMetricsCard projectId="p" pageId="m" auditRunId="two" />);
+    expect(await screen.findByTestId("performance-error")).toBeTruthy();
+  });
+
   const sampleMobileResult: PagePerformanceResult = {
     id: "660e8400-e29b-41d4-a716-446655440001",
     auditRunId: "660e8400-e29b-41d4-a716-446655440002",

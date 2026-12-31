@@ -64,6 +64,11 @@ export function AccessibilityEvidenceCard({
       })
       .catch((err) => {
         if (!isMounted) return;
+        // A manual report can exist without this optional measurement.
+        if (err?.status === 404 && err?.code === "NOT_FOUND") {
+          setData(null);
+          return;
+        }
         setError(
           err instanceof Error
             ? err.message
