@@ -1,5 +1,5 @@
 // Pipeline
-export { analyzeAnonymousTarget, analyzeTarget } from "./pipeline.js";
+export { analyzeAnonymousTarget, analyzeTarget, analyzeWorkspaceTarget } from "./pipeline.js";
 export type {
   AnalysisOutcome,
   AnalysisSuccess,

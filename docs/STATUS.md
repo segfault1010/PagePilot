@@ -117,6 +117,7 @@ The PagePilot monorepo architecture, core landing-page audit MVP, multi-tenant p
 ## 2. Quality Gates & Verification Evidence
 
 ### Post-milestone audit and deployment fixes (December 2026)
+- Live checks confirmed project and page restoration, mobile navigation and local sign-out. A manual workspace audit timed out at 22 seconds. Manual audits now reserve 42 seconds for the configured model within the 60-second function limit. Scheduled and programmatic deadlines are unchanged.
 - Production email signup, confirmation, owner provisioning, sign-in, project and page creation and edits were verified. Rapid Back navigation and restoring a saved page exposed selection races. Workspace tests now cover these and local sign-out. The new inactive-page migration preserves the selected status within the creation transaction.
 - Supabase onboarding changes passed typecheck, build and 1,167 tests with one credential-dependent live integration test skipped. Production signup and workspace checks are tracked separately from these automated checks.
 

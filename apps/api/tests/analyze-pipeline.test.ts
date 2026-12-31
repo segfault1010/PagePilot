@@ -9,6 +9,7 @@ import {
   SafeFetchError,
   AiError,
   analyzeTarget,
+  analyzeWorkspaceTarget,
 } from "@pagepilot/audit-engine";
 import type {
   FetchedPage,
@@ -108,6 +109,13 @@ describe("POST /api/analyze — full Phase 5 pipeline", () => {
 
     provider.mockClear();
     await analyzeTarget("https://acme.example/");
+    expect(provider).toHaveBeenCalledTimes(1);
+    expect(provider.mock.calls[0][0]).toContain("gemini-3.6-flash:");
+
+    provider.mockClear();
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    await analyzeWorkspaceTarget("https://acme.example/");
+    expect(timeout).toHaveBeenCalledWith(42_000);
     expect(provider).toHaveBeenCalledTimes(1);
     expect(provider.mock.calls[0][0]).toContain("gemini-3.6-flash:");
   });

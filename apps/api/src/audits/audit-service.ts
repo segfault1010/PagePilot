@@ -1,5 +1,5 @@
 import type { AnalysisOutcome } from "@pagepilot/audit-engine";
-import { analyzeTarget } from "@pagepilot/audit-engine";
+import { analyzeWorkspaceTarget } from "@pagepilot/audit-engine";
 import type {
   AuditRun,
   Report,
@@ -122,7 +122,7 @@ export class AuditService {
     }
 
     // 4. Run the safe audit engine pipeline
-    const analyzeFn = this.deps.analyzeUrl ?? analyzeTarget;
+    const analyzeFn = this.deps.analyzeUrl ?? analyzeWorkspaceTarget;
     let outcome: AnalysisOutcome;
     try {
       outcome = await analyzeFn(page.canonicalUrl);
