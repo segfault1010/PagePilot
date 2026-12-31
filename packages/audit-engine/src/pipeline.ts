@@ -134,12 +134,12 @@ export function analyzeAnonymousTarget(url: string): Promise<AnalysisOutcome> {
   });
 }
 
-// Leave 8 seconds for safe fetching and 10 for auth, database writes and scoring.
+// Leave 8 seconds for safe fetching and 12 for auth, database writes and scoring.
 export function analyzeWorkspaceTarget(url: string): Promise<AnalysisOutcome> {
   return analyzeTarget(url, {
     auditor: createGeminiAuditor({
       model: process.env.GEMINI_MODEL ?? DEFAULT_GEMINI_MODEL,
-      timeoutMs: 42_000,
+      timeoutMs: 100_000,
     }),
   });
 }

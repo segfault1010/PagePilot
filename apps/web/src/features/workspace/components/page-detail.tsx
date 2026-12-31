@@ -6,6 +6,7 @@ import type {
   Project,
   Role,
 } from "@pagepilot/contracts";
+import { AuditApiClientError } from "../../audits/api.js";
 import { ScoreTrendChart } from "./score-trend-chart.js";
 import { PageAnalyticsCard } from "../../analytics/components/page-analytics-card.js";
 import { ImportAnalyticsModal } from "../../analytics/components/import-analytics-modal.js";
@@ -99,6 +100,11 @@ export function PageDetail({
       // On success, reset idempotency key so next click generates a fresh one
       setCurrentIdempotencyKey(null);
     } catch (err: any) {
+      // An explicit provider failure is final. A lost response may still have
+      // completed on the server, so preserve its key for a safe replay.
+      if (err instanceof AuditApiClientError && ["TIMEOUT", "UPSTREAM_FAILURE"].includes(err.code)) {
+        setCurrentIdempotencyKey(null);
+      }
       setAuditError(err?.message || "Audit execution failed.");
     } finally {
       setIsAuditing(false);
@@ -191,13 +197,13 @@ export function PageDetail({
           <span>
             {auditStep === "starting"
               ? "Preparing audit run and checking page destination..."
-              : "Running safe fetch, deterministic checks, and structured Gemini audit..."}
+              : "Analyzing your page. This can take up to two minutes."}
           </span>
         </div>
       )}
 
       {/* Audit Error Notification */}
-      {auditError && (
+      {auditError && auditError !== latestRun?.errorMessage && (
         <div
           role="alert"
           className="rounded-xl border border-red-900/50 bg-red-950/40 p-4 text-xs text-red-300"

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { AuditApiClientError } from "../src/features/audits/api.js";
 import { PageDetail } from "../src/features/workspace/components/page-detail";
 import type { AuditHistoryItem, MonitoredPage, Project } from "@pagepilot/contracts";
 
@@ -124,6 +125,22 @@ describe("Page Detail & Audit History UI", () => {
     const key = onRunAudit.mock.calls[0][0];
     expect(typeof key).toBe("string");
     expect(key.length).toBeGreaterThan(0);
+  });
+
+  it.each([
+    [new AuditApiClientError(504, "TIMEOUT", "Provider timeout"), false],
+    [new TypeError("Network lost"), true],
+  ] as const)("handles the retry key after %s", async (error, reuse) => {
+    const onRunAudit = vi.fn().mockRejectedValueOnce(error).mockResolvedValueOnce(undefined);
+    render(<PageDetail project={sampleProject} page={samplePage} role="owner"
+      history={sampleHistory} historyTotal={1} isLoadingHistory={false} historyPage={1}
+      pageSize={10} onPageChange={vi.fn()} onBackToProject={vi.fn()} onRunAudit={onRunAudit}
+      onViewLatestReport={vi.fn()} onViewHistoricalReport={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Run Audit" }));
+    await screen.findByRole("alert");
+    fireEvent.click(screen.getByRole("button", { name: "Run Audit" }));
+    await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+    expect(onRunAudit.mock.calls[0][0] === onRunAudit.mock.calls[1][0]).toBe(reuse);
   });
 
   it("preserves previous successful report when latest run in history failed", () => {

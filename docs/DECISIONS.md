@@ -1452,3 +1452,7 @@ The frontend sends the site origin as the signup email redirect. Production must
 ### D79 — Preserve inactive monitoring status during creation
 
 The existing quota RPC inserts an active page. Paused and archived requests now use an invoker-rights wrapper that calls the same quota RPC and updates the row under the existing tenant policies in one transaction. A failed status write rolls back creation. Active pages and API-key callers keep their existing signature. No new table or index is needed.
+
+## D80 — Manual audit deadlines and retries
+
+Manual workspace audits use the configured model for up to 100 seconds, leaving 20 seconds for fetching, authentication, scoring and saving under a 120-second function limit. Anonymous, scheduled and programmatic provider deadlines remain unchanged. A definitive provider failure refreshes history and allows the next user action to create a new run. Ambiguous network failures retain the original idempotency key to avoid duplicate usage.

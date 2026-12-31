@@ -93,6 +93,7 @@ export function WorkspaceShell({ onSwitchToOneOffAudit }: WorkspaceShellProps) {
   // Audit History State
   const [history, setHistory] = useState<AuditHistoryItem[]>([]);
   const [historyTotal, setHistoryTotal] = useState(0);
+  const [historyRevision, setHistoryRevision] = useState(0);
   const [historyPage, setHistoryPage] = useState(1);
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
 
@@ -258,7 +259,7 @@ export function WorkspaceShell({ onSwitchToOneOffAudit }: WorkspaceShellProps) {
       setHistory([]);
       setHistoryTotal(0);
     }
-  }, [selectedProject, selectedPage, historyPage, fetchHistory]);
+  }, [selectedProject, selectedPage, historyPage, historyRevision, fetchHistory]);
 
   // ---------------------------------------------------------------------------
   // 4. Project Actions
@@ -378,23 +379,15 @@ export function WorkspaceShell({ onSwitchToOneOffAudit }: WorkspaceShellProps) {
   const handleRunAudit = async (idempotencyKey: string) => {
     if (!selectedProject || !selectedPage) return;
     try {
-      const res = await triggerManualAudit(selectedProject.id, selectedPage.id, {
+      await triggerManualAudit(selectedProject.id, selectedPage.id, {
         idempotencyKey,
       });
-
-      // Refresh page state and history
       const refreshed = await getMonitoredPage(selectedProject.id, selectedPage.id);
-      setSelectedPage(refreshed.page);
+      setSelectedPage((current) => current?.id === refreshed.page.id ? refreshed.page : current);
       setPages((prev) =>
         prev.map((p) => (p.id === refreshed.page.id ? refreshed.page : p)),
       );
-      await fetchHistory(selectedProject.id, selectedPage.id, 1);
       setHistoryPage(1);
-
-      // If report is returned, user can immediately view it or stay on page
-      if (res.report && res.auditReportId) {
-        // Latest audit succeeded
-      }
     } catch (err: any) {
       if (
         err.status === 402 ||
@@ -409,6 +402,9 @@ export function WorkspaceShell({ onSwitchToOneOffAudit }: WorkspaceShellProps) {
         });
         return;
       }
+      // The API records failed runs before returning a provider error.
+      setHistoryPage(1);
+      setHistoryRevision((revision) => revision + 1);
       throw err;
     }
   };
