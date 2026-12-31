@@ -120,6 +120,18 @@ export async function analyzeTarget(
   };
 }
 
+// Only unsaved one-off audits may switch models. Persisted runs must use
+// the version recorded in their audit history.
+export function analyzeAnonymousTarget(url: string): Promise<AnalysisOutcome> {
+  const model = process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL;
+  return analyzeTarget(url, {
+    auditor: createGeminiAuditor({
+      model,
+      unavailableFallback: model === "gemini-3.6-flash" ? "gemini-3.7-flash" : undefined,
+    }),
+  });
+}
+
 function defaultAuditor(): UxAuditProvider {
   return createGeminiAuditor({ model: process.env.GEMINI_MODEL ?? DEFAULT_GEMINI_MODEL });
 }

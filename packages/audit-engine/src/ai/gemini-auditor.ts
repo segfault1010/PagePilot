@@ -56,6 +56,8 @@ export interface UxAuditProvider {
 export interface GeminiAuditorOptions {
   apiKey?: string;
   model?: string;
+  /** Optional second model for a single service-unavailable response. */
+  unavailableFallback?: string;
   fetchFn?: typeof fetch;
   timeoutMs?: number;
 }
@@ -117,12 +119,6 @@ export function createGeminiAuditor(options: GeminiAuditorOptions = {}): UxAudit
   const fetchFn = options.fetchFn ?? fetch;
   const timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS;
 
-  // Sanitized configuration diagnostic: model name and key PRESENCE only —
-  // never the key value, prompt, or response.
-  console.error(
-    `[ai] gemini auditor configured: model=${model} key=${apiKey.length > 0 ? "present" : "missing"}`,
-  );
-
   return {
     async runAudit(input: AuditModelInput): Promise<GeminiAudit> {
       if (apiKey.length === 0) {
@@ -140,12 +136,15 @@ export function createGeminiAuditor(options: GeminiAuditorOptions = {}): UxAudit
         );
       }
 
+      // Neither a compatibility retry nor a failover may reset the function budget.
+      const deadline = AbortSignal.timeout(timeoutMs);
       const sendRequest = async (
+        requestedModel: string,
         extraConfig?: Record<string, unknown>,
       ): Promise<Response> => {
         try {
           return await fetchFn(
-            `${API_ROOT}/${encodeURIComponent(model)}:generateContent`,
+            `${API_ROOT}/${encodeURIComponent(requestedModel)}:generateContent`,
             {
               method: "POST",
               headers: {
@@ -164,7 +163,7 @@ export function createGeminiAuditor(options: GeminiAuditorOptions = {}): UxAudit
                   ...extraConfig,
                 },
               }),
-              signal: AbortSignal.timeout(timeoutMs),
+              signal: deadline,
             },
           );
         } catch (error) {
@@ -178,13 +177,23 @@ export function createGeminiAuditor(options: GeminiAuditorOptions = {}): UxAudit
         }
       };
 
-      // One bounded compatibility fallback: if the model generation rejects
-      // the thinking settings outright, retry once without them.
-      const thinking = thinkingConfigFor(model);
-      let response = await sendRequest(thinking ? { thinkingConfig: thinking } : undefined);
-      if (!response.ok && response.status === 400 && thinking) {
-        console.error("[ai] retrying once without thinking settings");
-        response = await sendRequest(undefined);
+      const requestModel = (name: string) => {
+        const thinking = thinkingConfigFor(name);
+        return sendRequest(name, thinking ? { thinkingConfig: thinking } : undefined);
+      };
+
+      // At most two calls. Do not switch models for quota, auth, transport,
+      // content or validation failures, or repeat an already attempted model.
+      let response = await requestModel(model);
+      const fallback = options.unavailableFallback;
+      if (response.status === 503 && fallback && fallback !== model && !deadline.aborted) {
+        await response.body?.cancel().catch(() => {});
+        console.warn(`[ai] ${model} returned 503, trying ${fallback}`);
+        response = await requestModel(fallback);
+      } else if (response.status === 400 && thinkingConfigFor(model)) {
+        await response.body?.cancel().catch(() => {});
+        console.warn("[ai] retrying once without thinking settings");
+        response = await sendRequest(model);
       }
 
       if (!response.ok) {

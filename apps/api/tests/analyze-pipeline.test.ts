@@ -90,6 +90,26 @@ describe("POST /api/analyze — full Phase 5 pipeline", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  it("limits model failover to the anonymous endpoint", async () => {
+    vi.stubEnv("GEMINI_API_KEY", "test-key");
+    vi.stubEnv("GEMINI_MODEL", "gemini-3.6-flash");
+    const provider = vi.fn(async (_url: string) => new globalThis.Response(null, { status: 503 }));
+    vi.stubGlobal("fetch", provider);
+
+    const res = await postUrl(createApp());
+    expect(res.status).toBe(502);
+    expectEnvelopeOnly(res);
+    expect(provider).toHaveBeenCalledTimes(2);
+    expect(provider.mock.calls[1][0]).toContain("gemini-3.7-flash:");
+
+    provider.mockClear();
+    await analyzeTarget("https://acme.example/");
+    expect(provider).toHaveBeenCalledTimes(1);
+    expect(provider.mock.calls[0][0]).toContain("gemini-3.6-flash:");
   });
 
   it("produces a real server-scored report end-to-end with a mocked Gemini", async () => {

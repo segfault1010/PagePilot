@@ -6,7 +6,7 @@ import {
   enforceUrlPolicy,
 } from "@pagepilot/contracts";
 import type { AnalysisOutcome, DnsResolver } from "@pagepilot/audit-engine";
-import { analyzeTarget } from "@pagepilot/audit-engine";
+import { analyzeAnonymousTarget } from "@pagepilot/audit-engine";
 import type { AuthMiddlewareOptions } from "../auth/middleware.js";
 import { requireAuth, requireWorkspace } from "../auth/middleware.js";
 import type { ProjectsStore } from "../projects/projects-store.js";
@@ -244,7 +244,7 @@ export function createApp(options: AppOptions = {}): Express {
     }
   }
 
-  const analyzeUrl = options.analyzeUrl ?? analyzeTarget;
+  const analyzeUrl = options.analyzeUrl ?? analyzeAnonymousTarget;
   const isRateLimited = makeRateLimiter();
   const app = express();
 

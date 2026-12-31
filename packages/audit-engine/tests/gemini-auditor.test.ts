@@ -199,3 +199,52 @@ describe("createGeminiAuditor", () => {
     expect(String(fetchFn.mock.calls[0][0])).toContain(`/${DEFAULT_GEMINI_MODEL}:`);
   });
 });
+
+describe("optional model failover", () => {
+  function setup() {
+    const fetchFn = vi.fn<typeof fetch>();
+    const auditor = createGeminiAuditor({
+      apiKey: "test-key",
+      model: "gemini-3.6-flash",
+      unavailableFallback: "gemini-3.7-flash",
+      fetchFn,
+    });
+    return { auditor, fetchFn };
+  }
+
+  it("recovers once on 503 with the same validated input and deadline", async () => {
+    const { fetchFn, auditor } = setup();
+    fetchFn.mockResolvedValueOnce(jsonResponse({}, 503))
+      .mockResolvedValueOnce(jsonResponse(geminiEnvelope(validWireAudit())));
+    const result = await auditor.runAudit(minimalModelInput());
+    expect(result.categories).toHaveLength(7);
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+    const [first, second] = fetchFn.mock.calls;
+    expect(first[0]).toContain("gemini-3.6-flash:");
+    expect(second[0]).toContain("gemini-3.7-flash:");
+    expect(second[1]?.signal).toBe(first[1]?.signal);
+    expect(second[1]?.body).toBe(first[1]?.body);
+  });
+
+  it.each([401, 403, 429, 500])("does not switch on HTTP %i", async (status) => {
+    const { fetchFn, auditor } = setup();
+    fetchFn.mockResolvedValue(jsonResponse({}, status));
+    await expect(auditor.runAudit(minimalModelInput())).rejects.toBeInstanceOf(AiError);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects invalid fallback output", async () => {
+    const { fetchFn, auditor } = setup();
+    fetchFn.mockResolvedValueOnce(jsonResponse({}, 503))
+      .mockResolvedValueOnce(jsonResponse(geminiEnvelope({})));
+    await expectAiError(auditor.runAudit(minimalModelInput()), "invalid-response");
+  });
+
+  it.each([400, 503])("never makes a third call after an initial %i", async (status) => {
+    const { fetchFn, auditor } = setup();
+    fetchFn.mockResolvedValueOnce(jsonResponse({}, status))
+      .mockResolvedValueOnce(jsonResponse({}, 503));
+    await expectAiError(auditor.runAudit(minimalModelInput()), "unavailable");
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+  });
+});

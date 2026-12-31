@@ -120,6 +120,7 @@ The PagePilot monorepo architecture, core landing-page audit MVP, multi-tenant p
 
 - Typecheck and production build passed. The full suite passed 1,154 tests across 134 files with one live Supabase test skipped. Credential-dependent checks that return early are not evidence of live service availability.
 - Production at `1038c2f` returned HTTP 500 for an anonymous example.com audit and HTTP 404 on direct shared links. Vercel logged a missing API workspace entry. See D75 for the build fix.
+- Production deployment d8392d2 restored routing and API startup. Two public example.com audits reached Gemini 3.6 Flash and received upstream 503 responses. D76 adds bounded anonymous failover.
 - The compiled Node handler returned structured 400 and 503 responses for malformed input and missing Gemini configuration respectively. The successful report UI was exercised with a fixture. The protected preview served direct shared links and returned the expected 400 and 503 envelopes. Gemini is scoped to production. Supabase authentication is unconfigured, so account actions are hidden until enabled.
 - Chromium verified URL validation, the example report and keyboard focus at widths of 320, 390, 768, 1024 and 1366 pixels. Browser checks also covered audit cancellation, resubmission and shared-report history. Axe reported no violations on the desktop landing page, expanded example or sign-in dialog.
 - Initial JS fell from 160.76 to 103.60 kB gzip in local builds with the same environment. The workspace and shared report viewer load on demand.
