@@ -1155,7 +1155,7 @@ To establish a dedicated, secure multi-tenant database environment for PagePilot
   - **Audit Quota Reservation Semantics**:
     - Audits are counted toward monthly quota at the moment `audit_run` is accepted/created.
     - Idempotent re-execution or retries of an existing `audit_run_id` consume 0 additional quota.
-    - Downstream analysis failures retain the reservation, preventing repeated unmetered re-runs.
+    - Superseded by D81. Terminal failures release the reservation once.
   - **Crash-Safe Stripe Webhook Event Ledger with Bounded Leases**:
     - `claim_stripe_webhook_event`: Atomically claims new events or reclaims expired `processing` events (60-second lease timeout) or retryable `failed` events; skips already `processed` or `ignored` events.
     - `apply_stripe_subscription_update_atomic`: Monotonic `event_created_at` timestamp guard prevents out-of-order older Stripe events from overwriting newer subscription state.
@@ -1456,3 +1456,7 @@ The existing quota RPC inserts an active page. Paused and archived requests now 
 ## D80 — Manual audit deadlines and retries
 
 Manual workspace audits use the configured model for up to 100 seconds, leaving 20 seconds for fetching, authentication, scoring and saving under a 120-second function limit. Anonymous, scheduled and programmatic provider deadlines remain unchanged. A definitive provider failure refreshes history and allows the next user action to create a new run. Ambiguous network failures retain the original idempotency key to avoid duplicate usage.
+
+## D81 — Return monthly quota on failed audits
+
+Metered manual and API runs reserve one slot in the same transaction as run creation. The private reservation table links the run to its specific usage record. It has no client policies and is accessible only to privileged database routines. A status trigger consumes that link exactly once. Completion keeps the charge, failure returns the slot to the original period, and replays or unmetered scheduled runs cannot issue a credit. Deleting a completed report does not restore quota. Existing usage without a reservation link is unchanged. Free workspaces use UTC calendar months, matching the database.

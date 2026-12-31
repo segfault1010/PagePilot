@@ -45,8 +45,13 @@ function mapSubscriptionRow(row: any): SubscriptionEntity {
 }
 
 export function defaultFreeSubscription(orgId: string): SubscriptionEntity {
-  const now = new Date().toISOString();
-  const nextMonth = new Date(Date.now() + 30 * 86400 * 1000).toISOString();
+  // Match the UTC calendar month used by the quota reservation RPCs.
+  const clock = new Date();
+  const now = clock.toISOString();
+  const year = clock.getUTCFullYear();
+  const month = clock.getUTCMonth();
+  const start = new Date(Date.UTC(year, month, 1)).toISOString();
+  const nextMonth = new Date(Date.UTC(year, month + 1, 1)).toISOString();
   return {
     id: "00000000-0000-0000-0000-000000000000",
     organizationId: orgId,
@@ -54,7 +59,7 @@ export function defaultFreeSubscription(orgId: string): SubscriptionEntity {
     stripeSubscriptionId: null,
     planId: "free",
     status: "active",
-    currentPeriodStart: now,
+    currentPeriodStart: start,
     currentPeriodEnd: nextMonth,
     cancelAtPeriodEnd: false,
     gracePeriodUntil: null,
@@ -140,7 +145,7 @@ export class SupabaseBillingStore implements BillingStore {
     }
 
     // 2. Query periodic usage
-    const { data: usageRow } = await db
+    const { data: usageRow, error: usageError } = await db
       .from("usage_records")
       .select("quantity")
       .eq("organization_id", orgId)
@@ -148,6 +153,7 @@ export class SupabaseBillingStore implements BillingStore {
       .eq("period_start", subscription.currentPeriodStart)
       .maybeSingle();
 
+    if (usageError) throw new Error("Failed to load monthly audit usage.");
     const monthlyAuditRunsCount = usageRow?.quantity ?? 0;
     const isPastDue = subscription.status === "past_due";
     let isGracePeriodActive = false;

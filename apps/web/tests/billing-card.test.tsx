@@ -58,6 +58,7 @@ describe("Billing UI Components", () => {
       // Verifies usage statistics rendered
       expect(screen.getByTestId("pages-count-text").textContent).toContain("1 / 1 active");
       expect(screen.getByTestId("audits-count-text").textContent).toContain("8 / 10 runs");
+      expect(screen.getByText(/Failed audits give it back/)).toBeDefined();
       expect(screen.getByText("Select Pro Plan")).toBeDefined();
       expect(screen.getByText("Select Team Plan")).toBeDefined();
     });

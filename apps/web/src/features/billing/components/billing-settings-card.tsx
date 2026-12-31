@@ -243,6 +243,9 @@ export function BillingSettingsCard({ userRole = "owner" }: BillingSettingsCardP
               ? `${limits.monthlyAuditRunsQuota - usage.monthlyAuditRunsCount} audits remaining this billing period.`
               : "Monthly quota exhausted. Upgrade for additional capacity."}
           </p>
+          <p className="mt-1 text-xs text-slate-400">
+            Audits in progress reserve a slot. Failed audits give it back automatically.
+          </p>
         </div>
       </div>
 

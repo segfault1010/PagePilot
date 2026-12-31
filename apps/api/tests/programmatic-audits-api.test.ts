@@ -184,6 +184,7 @@ describe("Programmatic API Endpoints (/api/v1)", () => {
             update: (updates: any) => {
               let targetId = "";
               let targetStatus = "";
+              let matched = false;
               const handler: any = {
                 eq: (col: string, val: string) => {
                   if (col === "id") targetId = val;
@@ -191,11 +192,14 @@ describe("Programmatic API Endpoints (/api/v1)", () => {
                   if (targetId) {
                     const run = runs.get(targetId);
                     if (run && (!targetStatus || run.status === targetStatus)) {
+                      matched = true;
                       Object.assign(run, updates);
                     }
                   }
                   return handler;
                 },
+                select: () => handler,
+                maybeSingle: async () => ({ data: matched ? { id: targetId } : null, error: null }),
                 then: (resolve: any) => resolve({ error: null }),
               };
               return handler;
@@ -396,6 +400,20 @@ describe("Programmatic API Endpoints (/api/v1)", () => {
 
       expect(res.status).toBe(403);
       expect(res.body.error.code).toBe("INSUFFICIENT_SCOPE");
+    });
+
+    it("marks an undispatched queued run failed so its slot can be released", async () => {
+      const { app, runs, inngestMock } = createTestHarness();
+      inngestMock.send.mockRejectedValueOnce(new Error("dispatch unavailable"));
+      const response = await request(app)
+        .post("/api/v1/audits")
+        .set("Authorization", `Bearer ${validKeySecret}`)
+        .set("Idempotency-Key", "failed-dispatch")
+        .send({ url: "https://example.com", projectId: projId });
+      expect(response.status).toBe(503);
+      expect([...runs.values()]).toContainEqual(expect.objectContaining({
+        status: "failed", error_code: "DISPATCH_FAILED",
+      }));
     });
 
     it("executes async by default: returns 202 Accepted, dispatches Inngest event, and sets statusUrl", async () => {

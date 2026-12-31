@@ -290,6 +290,23 @@ export function createProgrammaticRouter(options: ProgrammaticRouterOptions = {}
         });
       } catch (err) {
         console.error("[programmatic] inngest dispatch failed:", err);
+        // A worker may already have claimed the event despite a lost response.
+        // Only fail a still-queued run. Its reservation settles in Postgres.
+        const now = new Date().toISOString();
+        const { data: failed, error: failureError } = await client
+          .from("audit_runs")
+          .update({
+            status: "failed", failed_at: now, updated_at: now,
+            error_code: "DISPATCH_FAILED", error_message: "Audit dispatch failed.",
+          })
+          .eq("status", "queued")
+          .eq("id", run.id)
+          .select("id")
+          .maybeSingle();
+        if (failureError || failed) {
+          sendError(res, 503, "DISPATCH_FAILED", "Could not dispatch the audit.");
+          return;
+        }
       }
 
       res.setHeader("Location", statusUrl);
