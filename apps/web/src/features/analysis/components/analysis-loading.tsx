@@ -73,8 +73,8 @@ export function AnalysisLoading({ url }: { url: string }) {
         Analyzing <span className="text-neutral-300">{url}</span>.
       </p>
       <p className="mt-1 max-w-md text-sm leading-6 text-neutral-400">
-        Analyzing the page structure and generating your UX audit. This usually
-        takes a few seconds.
+        Checking page structure and preparing recommendations. This can
+        take up to a minute.
       </p>
     </section>
   );

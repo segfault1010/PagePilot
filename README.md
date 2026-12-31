@@ -97,7 +97,7 @@ Single Vercel project (`page-pilot`):
 - **Build:** `pnpm build`
 - **Output:** `apps/web/dist/`
 - **Shared reports:** `/shared/reports/:token` loads `/index.html` for client routing.
-- **Function:** `api/analyze.ts` (`maxDuration: 30`, Node 24.x)
+- **Function:** `api/analyze.ts` (`maxDuration: 60`, Node 24.x)
 - **Rewrite:** `/api/:path*` → `/api/analyze` ensures unknown `/api/*` routes return the stable JSON error envelope, not Vercel's HTML 404.
 - **Headers:** `Cache-Control: no-store` on `/api/*`
 - **Deploy:** `vercel --prod` (or push to `main` → auto-deploy). Do not create a second project.

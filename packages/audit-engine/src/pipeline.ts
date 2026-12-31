@@ -127,6 +127,8 @@ export function analyzeAnonymousTarget(url: string): Promise<AnalysisOutcome> {
   return analyzeTarget(url, {
     auditor: createGeminiAuditor({
       model,
+      // 60 s function budget minus 8 s safe fetch and 4 s for processing.
+      timeoutMs: 48_000,
       unavailableFallback: model === "gemini-3.6-flash" ? "gemini-3.7-flash" : undefined,
     }),
   });

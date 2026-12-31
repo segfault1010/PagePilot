@@ -62,7 +62,7 @@ const COPY: Record<string, ErrorCopy> = {
   [API_ERROR_CODES.timeout]: {
     title: "The analysis timed out",
     description:
-      "The site took too long to respond, so the audit was stopped before it could finish.",
+      "The page or analysis service took too long to respond.",
     hint: "Give it another try — slow sites sometimes succeed on retry.",
   },
   [API_ERROR_CODES.missingConfiguration]: {

@@ -17,8 +17,8 @@ import { serializeModelInput } from "./audit-input.js";
 /** Current fast structured-output model default; override with GEMINI_MODEL. */
 export const DEFAULT_GEMINI_MODEL = "gemini-3.6-flash";
 
-// Leaves headroom inside the 30 s function budget after an 8 s worst-case
-// page fetch; thinking-enabled Flash models can run long under load.
+// Default for persisted and scheduled audits. Anonymous audits set their own
+// deadline shared between primary and fallback requests.
 const REQUEST_TIMEOUT_MS = 22_000;
 const MAX_OUTPUT_TOKENS = 8192;
 const TEMPERATURE = 0.2;
@@ -171,6 +171,7 @@ export function createGeminiAuditor(options: GeminiAuditorOptions = {}): UxAudit
             error instanceof Error &&
             (error.name === "TimeoutError" || error.name === "AbortError")
           ) {
+            console.warn(`[ai] ${requestedModel} reached the ${timeoutMs}ms audit deadline`);
             throw new AiError("timeout", `no response within ${timeoutMs}ms`);
           }
           throw new AiError("unavailable", "request failed");

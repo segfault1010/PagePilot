@@ -1440,3 +1440,7 @@ The static output remains confined to `apps/web/dist`. Only shared report URLs r
 ## D76 — Bounded Gemini failover for anonymous audits
 
 After two production HTTP 503 responses from Gemini 3.6 Flash, the public one-off endpoint may try Gemini 3.7 Flash once for that status only. Both calls share the same deadline, serialized evidence, response schema and validation pipeline. The compatibility retry and model fallback are mutually exclusive. Quota errors, authorization failures and malformed results never trigger a model switch. Other configured models keep their original behavior. Persisted audits continue using their recorded model. The additional call can consume provider quota.
+
+## D77 — Separate completion budget for one-off audits
+
+Two production audits reached the previous 22-second model cutoff. For anonymous requests the provider now gets 48 seconds total, shared by both attempts. The safe fetch still gets eight seconds. The Vercel function limit is 60 seconds and the browser timeout is 65 seconds to allow a structured timeout response to arrive. The provider default for persisted and scheduled work stays at 22 seconds.

@@ -72,7 +72,7 @@ describe("AnalysisLoading", () => {
   it("includes the calm supporting line about timing", () => {
     renderLoading();
     expect(
-      screen.getByText(/usually takes a few seconds/i),
+      screen.getByText(/take up to a minute/i),
     ).toBeTruthy();
   });
 
