@@ -7,6 +7,7 @@ import App from "../src/App";
 const mockGetSession = vi.fn();
 const mockOnAuthStateChange = vi.fn();
 const mockSignOut = vi.fn();
+const mockPages = vi.fn();
 const mockListProjects = vi.fn();
 
 vi.mock("../src/features/auth/supabase-client.js", () => ({
@@ -23,7 +24,7 @@ vi.mock("../src/features/auth/supabase-client.js", () => ({
 // Mock Projects & Audits API
 vi.mock("../src/features/projects/api.js", () => ({
   listProjects: (...args: any[]) => mockListProjects(...args),
-  listMonitoredPages: vi.fn().mockResolvedValue({ pages: [] }),
+  listMonitoredPages: (...args: any[]) => mockPages(...args),
   getProject: vi.fn(),
   getMonitoredPage: vi.fn(),
   createProject: vi.fn(),
@@ -35,6 +36,7 @@ describe("Workspace Shell & App Integration", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     sessionStorage.clear();
+    mockPages.mockResolvedValue({ pages: [] });
     mockOnAuthStateChange.mockReturnValue({
       data: { subscription: { unsubscribe: vi.fn() } },
     });
@@ -91,6 +93,50 @@ describe("Workspace Shell & App Integration", () => {
     fireEvent.click(retry);
     expect(await screen.findByText("Recovered")).toBeTruthy();
     expect(await screen.findByText("Growth Project")).toBeTruthy();
+  });
+
+  function signedIn() {
+    mockGetSession.mockResolvedValue({
+      data: { session: { access_token: "test-token", user: { id: "u1", email: "test@example.com" } } },
+    });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        workspace: { organization: { id: "org1", name: "Testing" }, role: "owner" },
+        members: [], workItems: [], audits: [], total: 0,
+      }),
+    }));
+  }
+
+  it("signs out of only this browser", async () => {
+    signedIn();
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    expect(mockSignOut).toHaveBeenCalledWith({ scope: "local" });
+    expect(await screen.findByRole("button", { name: "Sign in" })).toBeTruthy();
+  });
+
+  it("restores the selected page after validating the saved project", async () => {
+    signedIn();
+    sessionStorage.setItem("pagepilot_selected_project_id", "c0eebc99-9c0b-4ef8-bb6d-6bb9bd380a33");
+    sessionStorage.setItem("pagepilot_selected_page_id", "page1");
+    mockPages.mockResolvedValue({ pages: [{
+      id: "page1", canonicalUrl: "https://growth.app/", tags: [], status: "paused", cadence: "weekly",
+    }] });
+    render(<App />);
+    expect(await screen.findByRole("button", { name: "Run Audit" })).toBeTruthy();
+    expect(mockPages).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens a loaded project without a redundant request that can undo Back", async () => {
+    signedIn();
+    render(<App />);
+    fireEvent.click(await screen.findByText("Growth Project"));
+    const back = await screen.findByRole("button", { name: /Back to Projects/ });
+    expect(mockListProjects).toHaveBeenCalledTimes(1);
+    fireEvent.click(back);
+    expect(await screen.findByRole("button", { name: /New Project/ })).toBeTruthy();
+    expect(sessionStorage.getItem("pagepilot_selected_project_id")).toBeNull();
   });
 
   it("renders authenticated workspace shell when user is signed in", async () => {

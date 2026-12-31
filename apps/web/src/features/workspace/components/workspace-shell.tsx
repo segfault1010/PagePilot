@@ -114,40 +114,48 @@ export function WorkspaceShell({ onSwitchToOneOffAudit }: WorkspaceShellProps) {
   // ---------------------------------------------------------------------------
   // 1. Fetch Projects & Validate Stored Selection Safely
   // ---------------------------------------------------------------------------
-  const fetchProjects = useCallback(async () => {
-    setIsLoadingProjects(true);
-    setErrorMessage(null);
-    try {
-      const res = await listProjects();
-      setProjects(res.projects);
+  useEffect(() => {
+    if (selectedProjectId && selectedProject?.id === selectedProjectId) {
+      setIsLoadingProjects(false);
+      return;
+    }
+    let cancelled = false;
+    async function loadProjects() {
+      setIsLoadingProjects(true);
+      setErrorMessage(null);
+      try {
+        const res = await listProjects();
+        if (cancelled) return;
+        setProjects(res.projects);
 
-      // Re-validate stored project selection safely through API
-      if (selectedProjectId) {
-        const found = res.projects.find((p) => p.id === selectedProjectId);
-        if (found) {
-          setSelectedProject(found);
-        } else {
-          try {
-            const fetched = await getProject(selectedProjectId);
-            setSelectedProject(fetched.project);
-          } catch {
-            // If stored project no longer exists or belongs to another org, safely clear
-            setSelectedProjectId(null);
-            setSelectedProject(null);
-            sessionStorage.removeItem("pagepilot_selected_project_id");
+        // Re-validate stored project selection safely through API
+        if (selectedProjectId) {
+          const found = res.projects.find((p) => p.id === selectedProjectId);
+          if (found) {
+            setSelectedProject(found);
+          } else {
+            try {
+              const fetched = await getProject(selectedProjectId);
+              if (cancelled) return;
+              setSelectedProject(fetched.project);
+            } catch {
+              if (cancelled) return;
+              // If stored project no longer exists or belongs to another org, safely clear
+              setSelectedProjectId(null);
+              setSelectedProject(null);
+              sessionStorage.removeItem("pagepilot_selected_project_id");
+            }
           }
         }
+      } catch (err: any) {
+        if (!cancelled) setErrorMessage(err?.message || "Failed to load projects.");
+      } finally {
+        if (!cancelled) setIsLoadingProjects(false);
       }
-    } catch (err: any) {
-      setErrorMessage(err?.message || "Failed to load projects.");
-    } finally {
-      setIsLoadingProjects(false);
     }
-  }, [selectedProjectId]);
-
-  useEffect(() => {
-    fetchProjects();
-  }, [fetchProjects]);
+    void loadProjects();
+    return () => { cancelled = true; };
+  }, [selectedProjectId, selectedProject?.id]);
 
   // ---------------------------------------------------------------------------
   // Fetch Organization Members
@@ -168,44 +176,57 @@ export function WorkspaceShell({ onSwitchToOneOffAudit }: WorkspaceShellProps) {
   // ---------------------------------------------------------------------------
   // 2. Fetch Pages for Selected Project & Validate Stored Page Safely
   // ---------------------------------------------------------------------------
-  const fetchPages = useCallback(async (projectId: string) => {
-    setIsLoadingPages(true);
-    try {
-      const res = await listMonitoredPages(projectId);
-      setPages(res.pages);
+  useEffect(() => {
+    const projectId = selectedProject?.id;
+    if (!projectId) {
+      setPages([]);
+      // A saved page still needs validation once its parent project loads.
+      if (!selectedProjectId) {
+        setSelectedPage(null);
+        setSelectedPageId(null);
+        sessionStorage.removeItem("pagepilot_selected_page_id");
+      }
+      return;
+    }
+    if (selectedPageId && selectedPage?.id === selectedPageId) {
+      setIsLoadingPages(false);
+      return;
+    }
+    let cancelled = false;
+    async function loadPages(projectId: string) {
+      setIsLoadingPages(true);
+      try {
+        const res = await listMonitoredPages(projectId);
+        if (cancelled) return;
+        setPages(res.pages);
 
-      // Re-validate stored page selection safely
-      if (selectedPageId) {
-        const found = res.pages.find((p) => p.id === selectedPageId);
-        if (found) {
-          setSelectedPage(found);
-        } else {
-          try {
-            const fetched = await getMonitoredPage(projectId, selectedPageId);
-            setSelectedPage(fetched.page);
-          } catch {
-            setSelectedPageId(null);
-            setSelectedPage(null);
-            sessionStorage.removeItem("pagepilot_selected_page_id");
+        // Re-validate stored page selection safely
+        if (selectedPageId) {
+          const found = res.pages.find((p) => p.id === selectedPageId);
+          if (found) {
+            setSelectedPage(found);
+          } else {
+            try {
+              const fetched = await getMonitoredPage(projectId, selectedPageId);
+              if (cancelled) return;
+              setSelectedPage(fetched.page);
+            } catch {
+              if (cancelled) return;
+              setSelectedPageId(null);
+              setSelectedPage(null);
+              sessionStorage.removeItem("pagepilot_selected_page_id");
+            }
           }
         }
+      } catch (err: any) {
+        if (!cancelled) setErrorMessage(err?.message || "Failed to load monitored pages.");
+      } finally {
+        if (!cancelled) setIsLoadingPages(false);
       }
-    } catch (err: any) {
-      setErrorMessage(err?.message || "Failed to load monitored pages.");
-    } finally {
-      setIsLoadingPages(false);
     }
-  }, [selectedPageId]);
-
-  useEffect(() => {
-    if (selectedProject) {
-      fetchPages(selectedProject.id);
-    } else {
-      setPages([]);
-      setSelectedPage(null);
-      setSelectedPageId(null);
-    }
-  }, [selectedProject, fetchPages]);
+    void loadPages(projectId);
+    return () => { cancelled = true; };
+  }, [selectedPageId, selectedPage?.id, selectedProject?.id, selectedProjectId]);
 
   // ---------------------------------------------------------------------------
   // 3. Fetch Audit History for Selected Page

@@ -1448,3 +1448,7 @@ Two production audits reached the previous 22-second model cutoff. For anonymous
 ## D78 — Workspace startup after Supabase authentication
 
 The frontend sends the site origin as the signup email redirect. Production must allow that origin in Supabase Auth. The workspace waits for the authenticated membership response before requesting projects or members. If that request fails, the signed-in user can retry without resubmitting credentials. A failed membership lookup cannot trigger a new organization, and a concurrent insert may reuse only an organization created by the verified user. The privileged key stays in the server environment.
+
+### D79 — Preserve inactive monitoring status during creation
+
+The existing quota RPC inserts an active page. Paused and archived requests now use an invoker-rights wrapper that calls the same quota RPC and updates the row under the existing tenant policies in one transaction. A failed status write rolls back creation. Active pages and API-key callers keep their existing signature. No new table or index is needed.

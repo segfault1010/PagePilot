@@ -164,7 +164,7 @@ export function AuthProvider({ children, client: injectedClient }: AuthProviderP
   const signOut = useCallback(async () => {
     if (!supabase) return;
     try {
-      await supabase.auth.signOut();
+      await supabase.auth.signOut({ scope: "local" });
     } finally {
       pending.current?.abort();
       sessionStorage.removeItem("pagepilot_selected_project_id");

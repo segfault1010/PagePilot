@@ -117,6 +117,7 @@ The PagePilot monorepo architecture, core landing-page audit MVP, multi-tenant p
 ## 2. Quality Gates & Verification Evidence
 
 ### Post-milestone audit and deployment fixes (December 2026)
+- Production email signup, confirmation, owner provisioning, sign-in, project and page creation and edits were verified. Rapid Back navigation and restoring a saved page exposed selection races. Workspace tests now cover these and local sign-out. The new inactive-page migration preserves the selected status within the creation transaction.
 - Supabase onboarding changes passed typecheck, build and 1,167 tests with one credential-dependent live integration test skipped. Production signup and workspace checks are tracked separately from these automated checks.
 
 - Typecheck and production build passed. The full suite passed 1,154 tests across 134 files with one live Supabase test skipped. Credential-dependent checks that return early are not evidence of live service availability.

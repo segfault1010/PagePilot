@@ -312,8 +312,10 @@ export class SupabaseProjectsStore implements ProjectsStore {
       pageLimit = PLAN_LIMITS[planId]?.maxMonitoredPages ?? PLAN_LIMITS.free.maxMonitoredPages;
     }
 
-    // Call atomic RPC
-    const { data: rpcData, error: rpcError } = await db.rpc("create_monitored_page_atomic", {
+    const inactive = data.status === "paused" || data.status === "archived";
+    const procedure = inactive ? "create_inactive_monitored_page_atomic" : "create_monitored_page_atomic";
+    const { data: rpcData, error: rpcError } = await db.rpc(procedure, {
+      ...(inactive ? { p_status: data.status } : {}),
       p_org_id: orgId,
       p_project_id: projectId,
       p_canonical_url: data.canonicalUrl,
@@ -344,10 +346,10 @@ export class SupabaseProjectsStore implements ProjectsStore {
       }
 
       // If RPC is missing in mock test environment, fallback
-      if (
+      if (!inactive && (
         rpcError.message?.includes("function public.create_monitored_page_atomic") ||
         rpcError.code === "PGRST202"
-      ) {
+      )) {
         return this.createMonitoredPageFallback(
           db,
           orgId,
